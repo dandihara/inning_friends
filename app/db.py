@@ -6,8 +6,8 @@ import os
 from pathlib import Path
 
 from sqlalchemy import (
-    Column, DateTime, Index, Integer, MetaData, String, Table, Text, create_engine,
-    UniqueConstraint, inspect, text,
+    CheckConstraint, Column, DateTime, Index, Integer, MetaData, String, Table,
+    Text, create_engine, UniqueConstraint, inspect, text,
 )
 from sqlalchemy.engine import Engine
 
@@ -173,6 +173,49 @@ meta_kv = Table(
     Column("key", String(32), primary_key=True),
     Column("value", String(128), nullable=False),
 )
+
+
+# ---- social (SNS MVP) -------------------------------------------------------
+# Additive tables. Existing demo DB keeps working; init_db() creates these
+# idempotently without touching existing user/attendance/game rows.
+
+follows = Table(
+    "follows", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("follower_id", Integer, nullable=False),
+    Column("followee_id", Integer, nullable=False),
+    Column("created_at", DateTime, nullable=False),
+    UniqueConstraint("follower_id", "followee_id", name="uq_follow_pair"),
+    CheckConstraint("follower_id <> followee_id", name="ck_follow_not_self"),
+)
+Index("ix_follows_followee", follows.c.followee_id)
+Index("ix_follows_follower", follows.c.follower_id)
+
+blocks = Table(
+    "blocks", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("blocker_id", Integer, nullable=False),
+    Column("blocked_id", Integer, nullable=False),
+    Column("created_at", DateTime, nullable=False),
+    UniqueConstraint("blocker_id", "blocked_id", name="uq_block_pair"),
+    CheckConstraint("blocker_id <> blocked_id", name="ck_block_not_self"),
+)
+Index("ix_blocks_blocker", blocks.c.blocker_id)
+Index("ix_blocks_blocked", blocks.c.blocked_id)
+
+reports = Table(
+    "reports", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("reporter_id", Integer, nullable=False),
+    Column("target_type", String(16), nullable=False),
+    Column("target_id", Integer, nullable=False),
+    Column("reason", String(16), nullable=False),
+    Column("detail", Text, nullable=True),
+    Column("status", String(16), nullable=False, default="received"),
+    Column("created_at", DateTime, nullable=False),
+)
+Index("ix_reports_reporter", reports.c.reporter_id)
+Index("ix_reports_target", reports.c.target_type, reports.c.target_id)
 
 
 _engine: Engine | None = None

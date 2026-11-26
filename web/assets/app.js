@@ -9,6 +9,49 @@ const BASE = ""; // same origin
 let providersCfg = null;
 let authState = { kind: "unknown", user: null, pending: null };
 
+// Monotonic counter bumped on EVERY authenticated identity change (login,
+// pending→user completion, demo signup/login, logout). In-flight social/user
+// fetches snapshot this value; if the counter has advanced by the time the
+// response returns, they drop it on the floor instead of writing stale data
+// into a new actor's client state. Frontend cache is NEVER server authorization,
+// but it is the only thing standing between actor A's cached own private
+// attendance and actor B's eyes after a SPA account swap.
+let clientIdentityEpoch = 0;
+export function getClientIdentityEpoch() { return clientIdentityEpoch; }
+
+function resetPrivateClientState() {
+  clientIdentityEpoch++;
+  state.stats = null;
+  state.attendances = null;
+  state.myProfile = null;
+  state.signupUser = null;
+  state.gamesForDate = null;
+  state.recordSaveMsg = "";
+  state.recordForm = {
+    date: state.recordForm ? state.recordForm.date : "2026-07-11",
+    game_id: state.recordForm ? state.recordForm.game_id : "KBO20260711KIALG1",
+    cheer_team: state.recordForm ? state.recordForm.cheer_team : "KIA",
+    seat: "", seat_private: true, memo: "",
+    privacy: "friends", editing_id: null,
+  };
+  state.social = {
+    subtab: "feed",
+    feedScope: "friends",
+    feed: { items: null, next_cursor: null, loading: false, error: null },
+    search: { q: "", items: [], loading: false, error: null, seq: 0 },
+    connections: { kind: "friends", items: null, next_cursor: null, loading: false, error: null },
+    blocks: { items: null, loading: false, error: null },
+    pending: {},
+    report: { open: null, reason: "spam", detail: "", msg: "", submitting: false },
+  };
+  try {
+    const modal = document.querySelector(".sns-modal-backdrop");
+    if (modal) modal.remove();
+  } catch (_) {}
+}
+// Expose for QA harness (visible SPA button + route-intercept tests).
+if (typeof window !== "undefined") window.__resetPrivateClientState = resetPrivateClientState;
+
 function readCookie(name) {
   const m = document.cookie.match(new RegExp("(?:^|; )" + name.replace(/[.$?*|{}()[\]\\/+^]/g, "\\$&") + "=([^;]*)"));
   return m ? decodeURIComponent(m[1]) : null;
@@ -178,8 +221,8 @@ async function onGoogleCredential(credential) {
     // Any prior demo bearer must go — real Google session is authoritative.
     try { localStorage.removeItem("inningmate.token"); } catch (_) {}
     if (body.status === "ok") {
+      resetPrivateClientState();
       authState = { kind: "user", user: body.user, pending: null };
-      state.stats = null; state.attendances = null; state.myProfile = null;
       render();
     } else if (body.status === "pending") {
       authState = { kind: "pending", user: null,
@@ -268,6 +311,7 @@ async function renderLogin(root) {
         return;
       }
       const j = await r.json();
+      resetPrivateClientState();
       localStorage.setItem("inningmate.token", j.token);
       authState = { kind: "user", user: { id: j.user_id, nickname: j.nickname }, pending: null };
       render();
@@ -340,8 +384,8 @@ async function renderPendingOnboarding(root) {
       });
       if (r.ok) {
         const j = await r.json();
+        resetPrivateClientState();
         authState = { kind: "user", user: j.user, pending: null };
-        state.stats = null; state.attendances = null; state.myProfile = null;
         render();
       } else {
         let detail = ""; try { detail = (await r.json()).detail; } catch {}
@@ -369,6 +413,7 @@ function qs() {
 
 async function hydrateFor(screenId, capture) {
   if (capture) return;  // 스냅샷은 샘플 데이터로 결정적 렌더.
+  const snapEpoch = clientIdentityEpoch;
   try {
     if (["home","my","calendar"].includes(screenId)) {
       const [stats, atts, me] = await Promise.all([
@@ -376,6 +421,7 @@ async function hydrateFor(screenId, capture) {
         authFetch(`${BASE}/v1/attendances`).then(r => r.ok ? r.json() : null),
         authFetch(`${BASE}/v1/me`).then(r => r.ok ? r.json() : null),
       ]);
+      if (snapEpoch !== clientIdentityEpoch) return;  // actor swapped mid-flight
       if (stats) state.stats = stats;
       if (atts) state.attendances = atts;
       if (me) {
@@ -385,6 +431,7 @@ async function hydrateFor(screenId, capture) {
     }
     if (screenId === "record") {
       const r = await authFetch(`${BASE}/v1/games?date=${state.recordForm.date}`);
+      if (snapEpoch !== clientIdentityEpoch) return;
       if (r.ok) {
         const gs = await r.json();
         state.gamesForDate = gs;
@@ -402,10 +449,23 @@ async function hydrateFor(screenId, capture) {
         }
       }
     }
+    if (screenId === "clubhouse") {
+      // 진입 시 현재 subtab의 비어있는 패널만 로드. 이미 로드된 데이터는 보존(새로고침은 수동).
+      const sub = state.social.subtab || "feed";
+      if (sub === "feed" && state.social.feed.items === null) {
+        await loadFeed({ reset: true });
+      } else if (sub === "friend") {
+        const tasks = [];
+        if (state.social.connections.items === null) tasks.push(loadConnections({ reset: true }));
+        if (state.social.blocks.items === null) tasks.push(loadBlocks());
+        await Promise.all(tasks);
+      }
+    }
     if (screenId === "ranking") {
       const f = state.rankingFilters;
       const url = `${BASE}/v1/rankings?scope=${f.scope}&metric=${f.metric}&verified_only=${f.verified_only}`;
       const r = await authFetch(url);
+      if (snapEpoch !== clientIdentityEpoch) return;
       if (r.ok) state.rankingData = await r.json();
     }
     // my: /v1/me는 위에서 함께 로드 (home/calendar/my 공통).
@@ -436,9 +496,20 @@ async function render() {
     }
   }
   await hydrateFor(screen, capture);
-  const def = SCREENS[screen] || SCREENS.home;
-  root.innerHTML = `<div class="screen" data-screen="${screen}">${def.fn()}</div>`;
+  // Set capture class BEFORE rendering so screens that branch on
+  // document.body.classList.contains('capture') (e.g. clubhouse sample fallback)
+  // see the correct mode on the very first paint. Previously this was toggled
+  // AFTER def.fn() ran, causing ?screen=clubhouse&capture=1 to miss the sample.
   document.body.classList.toggle("capture", capture);
+  // Capture snapshots preserve the original 12-screen sample clubhouse layout
+  // (recovered intact from HEAD screens.js) so the design pack rendering stays
+  // decoupled from live SNS DOM. Only capture mode gets the preview renderer;
+  // live mode continues to render real-API SNS.
+  let def = SCREENS[screen] || SCREENS.home;
+  if (capture && screen === "clubhouse" && SCREENS["clubhouse-capture"]) {
+    def = SCREENS["clubhouse-capture"];
+  }
+  root.innerHTML = `<div class="screen" data-screen="${screen}">${def.fn()}</div>`;
   document.title = `${def.title} · 가칭 이닝메이트`;
   wire(root);
   // My 화면: 선택된 privacy 반영
@@ -466,20 +537,34 @@ function wire(root) {
     });
   });
 
-  // 세그먼트 전환 (클럽하우스)
+  // 세그먼트 전환 (클럽하우스). 현재 subtab을 state에 보존해 render()에서도 유지.
   const seg = root.querySelector("#seg-club");
   if (seg) {
     seg.addEventListener("click", (e) => {
       const btn = e.target.closest("button[data-seg]");
       if (!btn) return;
-      seg.querySelectorAll("button").forEach(b => b.classList.remove("active"));
-      btn.classList.add("active");
-      const map = { feed: "feed", friend: "friend", crew: "crew", rank: "rank" };
+      const sub = btn.dataset.seg;
+      state.social.subtab = sub;
+      seg.querySelectorAll("button").forEach(b => b.classList.toggle("active", b === btn));
       root.querySelectorAll("[data-pane]").forEach(p => {
-        p.hidden = p.dataset.pane !== map[btn.dataset.seg];
+        p.hidden = p.dataset.pane !== sub;
       });
+      // 각 서브탭 최초 진입 시 로드
+      if (sub === "feed" && state.social.feed.items === null && !state.social.feed.loading) {
+        loadFeed({ reset: true }).then(rerenderClubhousePanes);
+      } else if (sub === "friend") {
+        if (state.social.connections.items === null && !state.social.connections.loading) {
+          loadConnections({ reset: true }).then(rerenderClubhousePanes);
+        }
+        if (state.social.blocks.items === null && !state.social.blocks.loading) {
+          loadBlocks().then(rerenderClubhousePanes);
+        }
+      }
     });
   }
+
+  // 클럽하우스: 피드/친구/신고 등 소셜 상호작용
+  wireSocial(root);
 
   // data-action 라우팅
   root.addEventListener("click", async (e) => {
@@ -595,6 +680,8 @@ function wire(root) {
     if (r.status === 201 || r.status === 200) {
       msg.textContent = f.editing_id ? "수정했습니다." : "저장했습니다.";
       state.attendances = null; state.stats = null;
+      // 내 기록 변경 → 소셜 피드 캐시 무효화 (다음 진입 시 재조회).
+      state.social.feed = { items: null, next_cursor: null, loading: false, error: null };
       state.recordForm.editing_id = null;
       state.recordSaveMsg = msg.textContent;
       // 저장한 월/일로 캘린더 포커스 이동 (방금 쓴 기록이 보이도록)
@@ -638,6 +725,11 @@ function wire(root) {
       if (field === "team_code") {
         state.signupUser = { ...(state.signupUser || {}), team_name: val };
       }
+      // 프로필 공개범위 변경 → 다른 사람의 피드/목록이 달라질 수 있어 캐시 무효화.
+      if (field === "privacy") {
+        state.social.feed = { items: null, next_cursor: null, loading: false, error: null };
+        state.social.connections = { ...state.social.connections, items: null, next_cursor: null };
+      }
     }
   }
   if (myTeam) myTeam.addEventListener("change", () => saveMy("team_code", myTeam.value));
@@ -669,11 +761,11 @@ function wire(root) {
     });
     if (r.ok) {
       const j = await r.json();
+      resetPrivateClientState();
       localStorage.setItem("inningmate.token", j.token);
       state.signupUser = { nickname: j.nickname, team_name: team };
       authState = { kind: "user", user: { id: j.user_id, nickname: j.nickname }, pending: null };
       state.myProfile = { nickname: j.nickname, team_code: team, privacy: "friends" };
-      state.stats = null; state.attendances = null;
       navTo("home");
     } else {
       let detail = ""; try { detail = (await r.json()).detail; } catch {}
@@ -760,31 +852,451 @@ async function ensureAuthToken() {
 }
 
 async function doLogout() {
-  const haveCookie = !!readCookie("im_sess");
+  // im_sess is HttpOnly and cannot be read from JS — using readCookie on it
+  // always returns null and would wrongly treat every failed revocation as a
+  // no-op. The CSRF cookie (im_csrf) is set alongside the session on login and
+  // IS JS-readable, so it is a correct hint for "we had an active server
+  // session". Legacy demo bearer is also a session hint. If neither is
+  // present there is nothing to revoke server-side.
+  const haveSession = !!readCookie("im_csrf") ||
+    (providersCfg && providersCfg.demo_mode && !!localStorage.getItem("inningmate.token"));
   let ok = true;
+  let status = 0;
   try {
     const r = await fetch(`${BASE}/v1/auth/logout`, {
       method: "POST", credentials: "same-origin",
       headers: { "X-CSRF-Token": readCookie("im_csrf") || "" },
     });
     ok = r.ok;
+    status = r.status;
   } catch (_) {
     ok = false;
   }
-  // Only clear local state when the server confirmed revocation, or we had no
-  // active cookie to begin with. A failed server call with a still-valid cookie
-  // must not fake a local logout.
-  if (!ok && haveCookie) {
+  // If the server failed AND we had an active session, we cannot assume the
+  // session was revoked. Preserve the authenticated UI and surface an error so
+  // the user can retry. A stale/HttpOnly cookie must never fake a local logout.
+  if (!ok && haveSession) {
     const msg = document.getElementById("my-save-msg");
-    if (msg) msg.textContent = "로그아웃 실패: 네트워크를 확인하세요.";
+    if (msg) msg.textContent = `로그아웃 실패 (${status || "네트워크"}). 다시 시도해 주세요.`;
     return;
   }
+  resetPrivateClientState();
   localStorage.removeItem("inningmate.token");
   authState = { kind: "anonymous", user: null, pending: null };
-  state.stats = null; state.attendances = null; state.myProfile = null;
   render();
 }
 window.inningmateLogout = doLogout;
+
+// ---------------- Social (clubhouse) ----------------------------------------
+
+async function socialFetch(path, opts = {}) {
+  const r = await authFetch(`${BASE}${path}`, opts);
+  let body = null;
+  try { body = await r.json(); } catch (_) {}
+  if (!r.ok) {
+    const detail = body && body.detail ? body.detail : `HTTP ${r.status}`;
+    const err = new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+    err.status = r.status;
+    throw err;
+  }
+  return body;
+}
+
+async function loadFeed({ reset = false } = {}) {
+  const f = state.social.feed;
+  const scope = state.social.feedScope;
+  if (f.loading) return;
+  const snapEpoch = clientIdentityEpoch;
+  f.loading = true; f.error = null;
+  try {
+    const cursor = reset ? "" : (f.next_cursor || "");
+    const url = `/v1/social/feed?scope=${encodeURIComponent(scope)}&limit=20${cursor?`&cursor=${encodeURIComponent(cursor)}`:""}`;
+    const body = await socialFetch(url);
+    if (snapEpoch !== clientIdentityEpoch) return;  // actor swapped mid-flight
+    const items = Array.isArray(body && body.items) ? body.items : [];
+    if (reset) f.items = items; else f.items = (f.items || []).concat(items);
+    f.next_cursor = body && body.next_cursor ? body.next_cursor : null;
+  } catch (e) {
+    if (snapEpoch !== clientIdentityEpoch) return;
+    f.error = String(e.message || e).slice(0, 160);
+  } finally {
+    if (snapEpoch === clientIdentityEpoch) f.loading = false;
+  }
+}
+
+async function loadConnections({ reset = false } = {}) {
+  const c = state.social.connections;
+  if (c.loading) return;
+  const snapEpoch = clientIdentityEpoch;
+  c.loading = true; c.error = null;
+  try {
+    const cursor = reset ? "" : (c.next_cursor || "");
+    const url = `/v1/social/connections?kind=${encodeURIComponent(c.kind)}&limit=20${cursor?`&cursor=${encodeURIComponent(cursor)}`:""}`;
+    const body = await socialFetch(url);
+    if (snapEpoch !== clientIdentityEpoch) return;
+    const items = Array.isArray(body && body.items) ? body.items : [];
+    if (reset) c.items = items; else c.items = (c.items || []).concat(items);
+    c.next_cursor = body && body.next_cursor ? body.next_cursor : null;
+  } catch (e) {
+    if (snapEpoch !== clientIdentityEpoch) return;
+    c.error = String(e.message || e).slice(0, 160);
+  } finally {
+    if (snapEpoch === clientIdentityEpoch) c.loading = false;
+  }
+}
+
+async function loadBlocks() {
+  const b = state.social.blocks;
+  if (b.loading) return;
+  const snapEpoch = clientIdentityEpoch;
+  b.loading = true; b.error = null;
+  try {
+    const body = await socialFetch(`/v1/social/blocks`);
+    if (snapEpoch !== clientIdentityEpoch) return;
+    b.items = Array.isArray(body && body.items) ? body.items : [];
+  } catch (e) {
+    if (snapEpoch !== clientIdentityEpoch) return;
+    b.error = String(e.message || e).slice(0, 160);
+  } finally {
+    if (snapEpoch === clientIdentityEpoch) b.loading = false;
+  }
+}
+
+async function runSearch(q) {
+  const s = state.social.search;
+  s.q = q;
+  if (!q || q.length < 2) {
+    s.items = []; s.loading = false; s.error = null;
+    return;
+  }
+  const mySeq = ++s.seq;
+  const snapEpoch = clientIdentityEpoch;
+  s.loading = true; s.error = null;
+  try {
+    const body = await socialFetch(`/v1/social/users?q=${encodeURIComponent(q)}&limit=20`);
+    if (snapEpoch !== clientIdentityEpoch) return;  // actor swapped mid-flight
+    if (mySeq !== s.seq) return;  // stale typing
+    s.items = Array.isArray(body && body.items) ? body.items : [];
+  } catch (e) {
+    if (snapEpoch !== clientIdentityEpoch) return;
+    if (mySeq !== s.seq) return;
+    s.error = String(e.message || e).slice(0, 160);
+  } finally {
+    if (snapEpoch === clientIdentityEpoch && mySeq === s.seq) s.loading = false;
+  }
+}
+
+function updateUserRelation(userId, patch) {
+  const apply = (u) => { if (u && u.id === userId) u.relation = { ...(u.relation||{}), ...patch }; };
+  (state.social.search.items || []).forEach(apply);
+  (state.social.connections.items || []).forEach(apply);
+  (state.social.feed.items || []).forEach(item => { if (item && item.author) apply(item.author); });
+}
+
+function purgeAuthor(userId) {
+  // 차단 후: 피드/검색/연결 목록에서 해당 사용자 제거.
+  if (state.social.feed.items) {
+    state.social.feed.items = state.social.feed.items.filter(it => !(it.author && it.author.id === userId));
+  }
+  if (state.social.search.items) {
+    state.social.search.items = state.social.search.items.filter(u => u.id !== userId);
+  }
+  if (state.social.connections.items) {
+    state.social.connections.items = state.social.connections.items.filter(u => u.id !== userId);
+  }
+}
+
+async function doFollow(userId) {
+  const key = `follow:${userId}`;
+  if (state.social.pending[key]) return;
+  state.social.pending[key] = true;
+  rerenderClubhousePanes();
+  try {
+    const u = await socialFetch(`/v1/social/follows/${userId}`, { method: "PUT" });
+    if (u && u.id) updateUserRelation(u.id, u.relation || { following: true });
+    // 친구 피드 캐시 무효화 (관계 변화 반영).
+    state.social.feed = { items: null, next_cursor: null, loading: false, error: null };
+    state.social.connections = { ...state.social.connections, items: null, next_cursor: null };
+  } catch (e) {
+    updateUserRelation(userId, { _error: String(e.message || e).slice(0, 80) });
+  } finally {
+    delete state.social.pending[key];
+    rerenderClubhousePanes();
+  }
+}
+
+async function doUnfollow(userId) {
+  const key = `follow:${userId}`;
+  if (state.social.pending[key]) return;
+  state.social.pending[key] = true;
+  rerenderClubhousePanes();
+  try {
+    await socialFetch(`/v1/social/follows/${userId}`, { method: "DELETE" });
+    updateUserRelation(userId, { following: false, is_friend: false });
+    state.social.feed = { items: null, next_cursor: null, loading: false, error: null };
+    state.social.connections = { ...state.social.connections, items: null, next_cursor: null };
+  } catch (_) { /* noop */ }
+  finally {
+    delete state.social.pending[key];
+    rerenderClubhousePanes();
+  }
+}
+
+async function doBlock(userId, label) {
+  const key = `block:${userId}`;
+  if (state.social.pending[key]) return;
+  state.social.pending[key] = true;
+  rerenderClubhousePanes();
+  try {
+    await socialFetch(`/v1/social/blocks/${userId}`, { method: "PUT" });
+    purgeAuthor(userId);
+    // 차단 → 양방향 팔로우 끊김. 연결/차단 목록 다시 로드.
+    state.social.connections = { ...state.social.connections, items: null, next_cursor: null };
+    state.social.blocks = { items: null, loading: false, error: null };
+    await Promise.all([loadConnections({ reset: true }), loadBlocks()]);
+  } catch (e) {
+    // 실패 알림 — 주 화면 상단 영역에 가볍게 노출
+    console.warn("block failed", e);
+  } finally {
+    delete state.social.pending[key];
+    rerenderClubhousePanes();
+  }
+}
+
+async function doUnblock(userId) {
+  const key = `unblock:${userId}`;
+  if (state.social.pending[key]) return;
+  state.social.pending[key] = true;
+  rerenderClubhousePanes();
+  try {
+    await socialFetch(`/v1/social/blocks/${userId}`, { method: "DELETE" });
+    if (state.social.blocks.items) {
+      state.social.blocks.items = state.social.blocks.items.filter(u => u.id !== userId);
+    }
+  } catch (_) { /* noop */ }
+  finally {
+    delete state.social.pending[key];
+    rerenderClubhousePanes();
+  }
+}
+
+async function submitReport() {
+  const r = state.social.report;
+  if (!r.open || r.submitting) return;
+  r.submitting = true; r.msg = "전송 중…";
+  rerenderClubhousePanes();
+  try {
+    const body = {
+      target_type: r.open.target_type,
+      target_id: r.open.target_id,
+      reason: r.reason,
+    };
+    if (r.detail && r.detail.trim()) body.detail = r.detail.trim().slice(0, 1000);
+    const resp = await socialFetch(`/v1/social/reports`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    r.msg = `신고 접수 완료 (수신 ID ${resp && resp.id != null ? resp.id : "?"}). 모더레이션은 아직 수동 단계입니다.`;
+    r.open = null; r.detail = ""; r.reason = "spam";
+  } catch (e) {
+    r.msg = `신고 실패: ${String(e.message || e).slice(0, 160)}`;
+  } finally {
+    r.submitting = false;
+    rerenderClubhousePanes();
+  }
+}
+
+// 현재 clubhouse 화면의 서브 패널만 DOM에서 갱신한다. 전체 render()를 피하면
+// 검색 입력 포커스/커서가 깨지지 않는다. 다른 화면에서 호출되면 조용히 패스.
+function rerenderClubhousePanes() {
+  // screens.js의 헬퍼를 늦게 import. 순환참조 피하려고 동적 가져오기.
+  const screenEl = document.querySelector('.screen[data-screen="clubhouse"]');
+  if (!screenEl) return;
+  import("./screens.js").then(mod => {
+    const sub = state.social.subtab || "feed";
+    const seg = screenEl.querySelector("#seg-club");
+    if (seg) seg.querySelectorAll("button[data-seg]").forEach(b => {
+      b.classList.toggle("active", b.dataset.seg === sub);
+    });
+    // 피드 패널
+    const feedPane = screenEl.querySelector('[data-pane="feed"]');
+    if (feedPane) {
+      const activeEl = document.activeElement;
+      const keepFocus = activeEl && feedPane.contains(activeEl) ? activeEl.id : null;
+      feedPane.innerHTML = mod.renderFeedPaneHtml ? mod.renderFeedPaneHtml() : feedPane.innerHTML;
+      feedPane.hidden = sub !== "feed";
+      if (keepFocus) { const re = feedPane.querySelector("#" + keepFocus); if (re) re.focus(); }
+    }
+    const friendPane = screenEl.querySelector('[data-pane="friend"]');
+    if (friendPane) {
+      // 포커스 보존: 검색 input
+      const searchEl = friendPane.querySelector("#sns-search");
+      const hadFocus = searchEl && document.activeElement === searchEl;
+      const selStart = hadFocus ? searchEl.selectionStart : null;
+      const selEnd = hadFocus ? searchEl.selectionEnd : null;
+      const scrollY = friendPane.scrollTop;
+      // 결과 섹션만 교체해 input DOM을 재사용 → 포커스/커서 보존.
+      const listEl = friendPane.querySelector("#sns-search-list");
+      const connEl = friendPane.querySelector("#sns-conn-list");
+      const blocksEl = friendPane.querySelector("#sns-blocks-list");
+      if (listEl) listEl.innerHTML = mod.renderSearchListHtml();
+      if (connEl) connEl.innerHTML = mod.renderConnListHtml();
+      if (blocksEl) blocksEl.innerHTML = mod.renderBlocksListHtml();
+      // 서브 세그 하이라이트
+      const connSeg = friendPane.querySelector("#seg-conn");
+      if (connSeg) connSeg.querySelectorAll("button[data-action='social-conn-kind']").forEach(b => {
+        b.classList.toggle("active", b.dataset.value === state.social.connections.kind);
+      });
+      friendPane.hidden = sub !== "friend";
+      if (hadFocus && searchEl) {
+        searchEl.focus();
+        try { searchEl.setSelectionRange(selStart, selEnd); } catch (_) {}
+      }
+      friendPane.scrollTop = scrollY;
+    }
+    const crewPane = screenEl.querySelector('[data-pane="crew"]');
+    if (crewPane) crewPane.hidden = sub !== "crew";
+    const rankPane = screenEl.querySelector('[data-pane="rank"]');
+    if (rankPane) rankPane.hidden = sub !== "rank";
+    // 신고 모달
+    const existingModal = document.querySelector(".sns-modal-backdrop");
+    const want = state.social.report.open;
+    if (existingModal && !want) existingModal.remove();
+    if (!existingModal && want) {
+      const host = document.createElement("div");
+      host.innerHTML = mod.renderReportModalHtml();
+      const node = host.firstElementChild;
+      if (node) document.body.appendChild(node);
+    } else if (existingModal && want) {
+      const msgEl = existingModal.querySelector("#sns-report-msg");
+      if (msgEl) msgEl.textContent = state.social.report.msg || "";
+      const btn = existingModal.querySelector("[data-action='social-report-submit']");
+      if (btn) btn.disabled = !!state.social.report.submitting;
+    }
+  });
+}
+
+let searchDebounceTimer = null;
+
+function wireSocial(root) {
+  const screenEl = root.querySelector('.screen[data-screen="clubhouse"]') || root;
+  const isClub = !!document.querySelector('.screen[data-screen="clubhouse"]');
+  if (!isClub && !root.querySelector("#seg-club")) return;
+
+  // 검색 input (디바운스, 스테일 응답 보호는 runSearch에서 seq로 처리)
+  const bindSearch = () => {
+    const el = document.getElementById("sns-search");
+    if (!el || el.dataset.snsBound === "1") return;
+    el.dataset.snsBound = "1";
+    el.addEventListener("input", () => {
+      const q = el.value;
+      state.social.search.q = q;
+      if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = setTimeout(async () => {
+        await runSearch(q);
+        rerenderClubhousePanes();
+      }, 280);
+    });
+  };
+  bindSearch();
+
+  // 소셜 전용 전역 리스너는 1회만 바인드.
+  if (!window.__snsBound) {
+    window.__snsBound = true;
+    document.addEventListener("click", socialClickHandler);
+    document.addEventListener("input", socialInputHandler);
+    document.addEventListener("change", socialChangeHandler);
+  }
+}
+
+// 중복 등록 방지: 함수 참조 고정
+function socialClickHandler(e) {
+  const t = e.target.closest("[data-action]");
+  if (!t) return;
+  const action = t.dataset.action;
+  const value = t.dataset.value;
+  switch (action) {
+    case "social-feed-scope": {
+      if (!value || value === state.social.feedScope) return;
+      state.social.feedScope = value;
+      state.social.feed = { items: null, next_cursor: null, loading: false, error: null };
+      loadFeed({ reset: true }).then(rerenderClubhousePanes);
+      rerenderClubhousePanes();
+      break;
+    }
+    case "social-feed-reload": {
+      loadFeed({ reset: true }).then(rerenderClubhousePanes);
+      rerenderClubhousePanes();
+      break;
+    }
+    case "social-feed-more": {
+      loadFeed({ reset: false }).then(rerenderClubhousePanes);
+      rerenderClubhousePanes();
+      break;
+    }
+    case "social-conn-kind": {
+      if (!value || value === state.social.connections.kind) return;
+      state.social.connections.kind = value;
+      state.social.connections.items = null;
+      state.social.connections.next_cursor = null;
+      loadConnections({ reset: true }).then(rerenderClubhousePanes);
+      rerenderClubhousePanes();
+      break;
+    }
+    case "social-conn-more": {
+      loadConnections({ reset: false }).then(rerenderClubhousePanes);
+      break;
+    }
+    case "social-follow": {
+      const id = Number(value); if (id) doFollow(id);
+      break;
+    }
+    case "social-unfollow": {
+      const id = Number(value); if (id) doUnfollow(id);
+      break;
+    }
+    case "social-block": {
+      const id = Number(value); if (id) doBlock(id, t.dataset.label || "");
+      break;
+    }
+    case "social-unblock": {
+      const id = Number(value); if (id) doUnblock(id);
+      break;
+    }
+    case "social-report-open": {
+      const id = isNaN(Number(value)) ? value : Number(value);
+      state.social.report = {
+        open: { target_type: t.dataset.targetType, target_id: id, label: t.dataset.label || "" },
+        reason: "spam", detail: "", msg: "", submitting: false,
+      };
+      rerenderClubhousePanes();
+      break;
+    }
+    case "social-report-cancel": {
+      state.social.report.open = null;
+      state.social.report.msg = "";
+      rerenderClubhousePanes();
+      break;
+    }
+    case "social-report-submit": {
+      submitReport();
+      break;
+    }
+  }
+}
+
+function socialInputHandler(e) {
+  if (e.target && e.target.id === "sns-report-detail") {
+    state.social.report.detail = e.target.value || "";
+  }
+}
+
+function socialChangeHandler(e) {
+  if (e.target && e.target.name === "sns-report-reason") {
+    state.social.report.reason = e.target.value || "spam";
+  }
+}
 
 window.addEventListener("popstate", render);
 document.addEventListener("DOMContentLoaded", render);

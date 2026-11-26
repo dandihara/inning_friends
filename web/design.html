@@ -19,11 +19,12 @@
     const grid = document.getElementById("grid");
     SCREEN_ORDER.forEach((id, i) => {
       const num = String(i+1).padStart(2, "0");
+      const def = (id === "clubhouse" && SCREENS["clubhouse-capture"]) ? SCREENS["clubhouse-capture"] : SCREENS[id];
       const item = document.createElement("div");
       item.className = "gallery-item";
       item.innerHTML = `
-        <div class="label">${num} · ${SCREENS[id].title} <span class="caption" style="color:#8B9C92">(${id})</span></div>
-        <div class="screen" data-screen="${id}">${SCREENS[id].fn()}</div>`;
+        <div class="label">${num} · ${def.title} <span class="caption" style="color:#8B9C92">(${id})</span></div>
+        <div class="screen" data-screen="${id}">${def.fn()}</div>`;
       grid.appendChild(item);
     });
   </script>

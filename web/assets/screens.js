@@ -39,6 +39,17 @@ export const state = {
   gamesForDate: null,
   recordSaveMsg: "",
   myProfile: null,          // /v1/me (hydrated)
+  // SNS. 실제 /v1/social 응답만 들어간다. 샘플 폴백은 두지 않는다.
+  social: {
+    subtab: "feed",                           // feed|friends|crew|rank
+    feedScope: "friends",                     // friends|following|all
+    feed: { items: null, next_cursor: null, loading: false, error: null },
+    search: { q: "", items: [], loading: false, error: null, seq: 0 },
+    connections: { kind: "friends", items: null, next_cursor: null, loading: false, error: null },
+    blocks: { items: null, loading: false, error: null },
+    pending: {},                              // key = action:target_id -> true
+    report: { open: null, reason: "spam", detail: "", msg: "", submitting: false },
+  },
 };
 
 function statusbar() {
@@ -309,7 +320,315 @@ export function screen_calendar() {
 }
 
 // ---------------------------------------------------------------- 03 clubhouse
+const PRIVACY_LABEL = {
+  public: "전체 공개",
+  friends: "친구 공개 (맞팔)",
+  private: "비공개",
+};
+const RESULT_LABEL = { W: "승", L: "패", D: "무" };
+const FEED_SCOPES = [
+  { id: "friends", label: "친구 (맞팔)" },
+  { id: "following", label: "팔로잉" },
+  { id: "all", label: "전체 공개" },
+];
+const CONN_KINDS = [
+  { id: "friends", label: "맞팔 친구" },
+  { id: "following", label: "내가 팔로우" },
+  { id: "followers", label: "날 팔로우" },
+];
+const REPORT_REASONS = [
+  { id: "spam", label: "스팸·광고" },
+  { id: "harassment", label: "괴롭힘·혐오" },
+  { id: "privacy", label: "개인정보 노출" },
+  { id: "other", label: "기타" },
+];
+
+function relationBadge(rel) {
+  if (!rel) return "";
+  if (rel.is_friend) return `<span class="sns-badge sns-badge-friend">친구</span>`;
+  if (rel.following && rel.follows_you) return `<span class="sns-badge sns-badge-friend">친구</span>`;
+  if (rel.following) return `<span class="sns-badge">팔로잉</span>`;
+  if (rel.follows_you) return `<span class="sns-badge sns-badge-mute">날 팔로우</span>`;
+  return "";
+}
+
+function followButton(user) {
+  const rel = user.relation || {};
+  const pending = state.social.pending[`follow:${user.id}`];
+  if (rel.following) {
+    return `<button class="chip" data-action="social-unfollow" data-value="${escapeHTML(String(user.id))}" ${pending?"disabled":""}>${pending?"해제 중":"언팔로우"}</button>`;
+  }
+  return `<button class="chip on" data-action="social-follow" data-value="${escapeHTML(String(user.id))}" ${pending?"disabled":""}>${pending?"요청 중":"팔로우"}</button>`;
+}
+
+function blockButton(user) {
+  const pending = state.social.pending[`block:${user.id}`];
+  return `<button class="chip" data-action="social-block" data-value="${escapeHTML(String(user.id))}" data-label="${escapeHTML(user.nickname||"")}" ${pending?"disabled":""}>${pending?"차단 중":"차단"}</button>`;
+}
+
+function reportButton(targetType, targetId, label) {
+  return `<button class="chip" data-action="social-report-open" data-target-type="${targetType}" data-value="${escapeHTML(String(targetId))}" data-label="${escapeHTML(label||"")}">신고</button>`;
+}
+
+function renderUserRow(user, opts = {}) {
+  const rel = user.relation || {};
+  const isSelf = state.myProfile && state.myProfile.id === user.id;
+  if (isSelf) return "";
+  return `
+    <div class="row" data-user-row="${escapeHTML(String(user.id))}">
+      <div class="row-tight" style="gap:8px;flex:1;min-width:0">
+        <span class="avatar">${escapeHTML((user.nickname||"?")[0])}</span>
+        <div style="min-width:0">
+          <div style="font-weight:800;display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+            <span>${escapeHTML(user.nickname||"")}</span>
+            ${user.team_code ? `<span class="pill-k">${escapeHTML(user.team_code)}</span>` : ""}
+            ${relationBadge(rel)}
+          </div>
+        </div>
+      </div>
+      <div class="row-tight" style="gap:6px;flex:none">
+        ${opts.includeFollow !== false ? followButton(user) : ""}
+        ${opts.includeBlock !== false ? blockButton(user) : ""}
+      </div>
+    </div>`;
+}
+
+function renderFeedItem(item) {
+  const a = item.author || {};
+  const g = item.game || {};
+  const isOwn = state.myProfile && state.myProfile.id === a.id;
+  const resultTag = item.result && RESULT_LABEL[item.result]
+    ? `<span class="result-tag result-${item.result}">${RESULT_LABEL[item.result]}</span>`
+    : "";
+  const privacy = PRIVACY_LABEL[item.privacy] || item.privacy || "";
+  const scoreStr = (g.home_score == null || g.away_score == null)
+    ? `${escapeHTML(g.home_team||"")} vs ${escapeHTML(g.away_team||"")}`
+    : `${escapeHTML(g.home_team||"")} ${g.home_score} : ${g.away_score} ${escapeHTML(g.away_team||"")}`;
+  const seatStr = item.seat_private
+    ? `좌석 비공개`
+    : (item.seat ? `좌석 ${escapeHTML(item.seat)}` : "좌석 미입력");
+  const memoBlock = item.memo
+    ? `<div style="margin-top:8px;font-size:13px;color:var(--ink-2);white-space:pre-wrap">${escapeHTML(item.memo)}</div>`
+    : "";
+  const actions = isOwn ? "" : `
+    <div class="row-tight" style="gap:6px;margin-top:8px">
+      ${reportButton("attendance", item.id, `${a.nickname||""}의 기록`)}
+      ${blockButton(a)}
+    </div>`;
+  return `
+    <div class="ticket" style="margin-top:10px" data-feed-item="${escapeHTML(String(item.id))}" data-author-id="${escapeHTML(String(a.id||""))}">
+      <div class="row-tight" style="gap:10px;align-items:flex-start">
+        <span class="avatar">${escapeHTML((a.nickname||"?")[0])}</span>
+        <div style="flex:1;min-width:0">
+          <div style="font-weight:800;display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+            <span>${escapeHTML(a.nickname||"")}</span>
+            ${a.team_code ? `<span class="pill-k">${escapeHTML(a.team_code)}</span>` : ""}
+            ${isOwn ? `<span class="sns-badge sns-badge-me">내 기록</span>` : relationBadge(a.relation)}
+          </div>
+          <div class="caption">${escapeHTML(g.game_date||"")} · ${scoreStr}${item.cheer_team ? ` · 응원 ${escapeHTML(item.cheer_team)}`:""}</div>
+          <div class="caption">${escapeHTML(seatStr)} · ${escapeHTML(privacy)}${resultTag?" · ":""}</div>
+          ${resultTag}
+        </div>
+      </div>
+      ${memoBlock}
+      ${actions}
+    </div>`;
+}
+
+function renderFeedPane() {
+  const f = state.social.feed;
+  const scope = state.social.feedScope;
+  const segs = FEED_SCOPES.map(s =>
+    `<button class="${scope===s.id?"active":""}" data-action="social-feed-scope" data-value="${s.id}">${escapeHTML(s.label)}</button>`
+  ).join("");
+  // capture=1 (스냅샷 전용)에서는 디자인 결정성을 위해 샘플 미리보기를 출력한다.
+  // 라벨에 '샘플'을 명시하여 실제 피드로 오인하지 않게 한다.
+  const isCapture = typeof document !== "undefined" && document.body && document.body.classList.contains("capture");
+  let listHtml;
+  if (isCapture && (!f.items || f.items.length === 0)) {
+    const sampleHtml = friendsFeed.map(fs => `
+      <div class="ticket" style="margin-top:10px">
+        <div class="row-tight" style="gap:10px">
+          <span class="avatar">${escapeHTML(fs.avatar)}</span>
+          <div style="flex:1">
+            <div style="font-weight:800">${escapeHTML(fs.who)} <span class="pill-k">${escapeHTML(fs.team)}</span> <span class="badge-sample">샘플</span></div>
+            <div class="caption">${escapeHTML(fs.chip)}</div>
+          </div>
+        </div>
+        <div style="margin-top:8px;font-size:13px;color:var(--ink-2)">${escapeHTML(fs.msg)}</div>
+      </div>`).join("");
+    listHtml = sampleHtml;
+  }
+  else if (f.loading && !f.items) listHtml = `<div class="ticket"><div class="caption">불러오는 중…</div></div>`;
+  else if (f.error) listHtml = `<div class="ticket"><div class="caption" style="color:var(--warn)">피드 로드 실패: ${escapeHTML(f.error)}</div><button class="chip" data-action="social-feed-reload" style="margin-top:8px">다시 시도</button></div>`;
+  else if (!f.items || f.items.length === 0) listHtml = `<div class="ticket"><div class="caption">아직 ${escapeHTML(scope==="friends"?"친구":scope==="following"?"팔로잉":"공개")} 피드가 비어 있습니다. 공개범위를 확인하거나 사용자를 팔로우해 보세요.</div></div>`;
+  else listHtml = f.items.map(renderFeedItem).join("");
+  const more = f.next_cursor ? `<button class="cta-ghost" data-action="social-feed-more" style="width:100%;margin-top:10px" ${f.loading?"disabled":""}>${f.loading?"불러오는 중…":"더 보기"}</button>` : "";
+  return `
+    <div class="segments sns-sub-segments" style="margin:8px 0" id="seg-feed-scope">${segs}</div>
+    <div class="row" style="padding:4px 0;gap:6px">
+      <button class="chip" data-action="social-feed-reload">새로고침</button>
+      <span class="caption">위로 당겨 새로고침 대신 수동 버튼입니다.</span>
+    </div>
+    <div id="sns-feed-list">${listHtml}</div>
+    ${more}`;
+}
+
+function renderFriendPane() {
+  const s = state.social.search;
+  const c = state.social.connections;
+  const b = state.social.blocks;
+  const kinds = CONN_KINDS.map(k =>
+    `<button class="${c.kind===k.id?"active":""}" data-action="social-conn-kind" data-value="${k.id}">${escapeHTML(k.label)}</button>`
+  ).join("");
+  let searchListHtml;
+  if (s.loading) searchListHtml = `<div class="caption">검색 중…</div>`;
+  else if (s.error) searchListHtml = `<div class="caption" style="color:var(--warn)">검색 실패: ${escapeHTML(s.error)}</div>`;
+  else if (!s.q) searchListHtml = `<div class="caption">닉네임 2자 이상을 입력하세요. 자신·차단한 사용자·비공개 사용자는 결과에 나오지 않습니다.</div>`;
+  else if (s.q.length < 2) searchListHtml = `<div class="caption">2자 이상 입력하세요.</div>`;
+  else if (!s.items || s.items.length === 0) searchListHtml = `<div class="caption">"${escapeHTML(s.q)}" 검색 결과가 없습니다.</div>`;
+  else searchListHtml = s.items.map(u => renderUserRow(u, { includeBlock: true })).join("");
+
+  let connListHtml;
+  if (c.loading && !c.items) connListHtml = `<div class="caption">불러오는 중…</div>`;
+  else if (c.error) connListHtml = `<div class="caption" style="color:var(--warn)">로드 실패: ${escapeHTML(c.error)}</div>`;
+  else if (!c.items || c.items.length === 0) connListHtml = `<div class="caption">아직 ${escapeHTML(CONN_KINDS.find(k=>k.id===c.kind)?.label||"")} 목록이 비어 있습니다.</div>`;
+  else connListHtml = c.items.map(u => renderUserRow(u, { includeBlock: true })).join("");
+  const connMore = c.next_cursor ? `<button class="chip" data-action="social-conn-more" style="margin-top:8px" ${c.loading?"disabled":""}>${c.loading?"…":"더 보기"}</button>` : "";
+
+  let blockListHtml;
+  if (b.loading && !b.items) blockListHtml = `<div class="caption">불러오는 중…</div>`;
+  else if (b.error) blockListHtml = `<div class="caption" style="color:var(--warn)">로드 실패: ${escapeHTML(b.error)}</div>`;
+  else if (!b.items || b.items.length === 0) blockListHtml = `<div class="caption">차단한 사용자가 없습니다.</div>`;
+  else blockListHtml = b.items.map(u => `
+    <div class="row" data-user-row="${escapeHTML(String(u.id))}">
+      <div class="row-tight" style="gap:8px">
+        <span class="avatar">${escapeHTML((u.nickname||"?")[0])}</span>
+        <div>
+          <div style="font-weight:800">${escapeHTML(u.nickname||"")} ${u.team_code?`<span class="pill-k">${escapeHTML(u.team_code)}</span>`:""}</div>
+        </div>
+      </div>
+      <button class="chip" data-action="social-unblock" data-value="${escapeHTML(String(u.id))}" ${state.social.pending[`unblock:${u.id}`]?"disabled":""}>${state.social.pending[`unblock:${u.id}`]?"해제 중":"차단 해제"}</button>
+    </div>`).join("");
+
+  return `
+    <h2 class="section">친구 찾기</h2>
+    <div class="ticket">
+      <div class="form-row" style="margin:0">
+        <label for="sns-search">닉네임 검색</label>
+        <input id="sns-search" placeholder="닉네임 (최소 2자)" autocomplete="off" value="${escapeHTML(s.q||"")}" />
+        <div class="hint">입력을 멈추면 자동으로 검색합니다.</div>
+      </div>
+      <div id="sns-search-list" style="margin-top:8px">${searchListHtml}</div>
+    </div>
+
+    <h2 class="section">연결</h2>
+    <div class="segments sns-sub-segments" id="seg-conn">${kinds}</div>
+    <div class="ticket" style="margin-top:8px"><div id="sns-conn-list">${connListHtml}</div>${connMore}</div>
+
+    <h2 class="section">차단 목록</h2>
+    <div class="ticket"><div id="sns-blocks-list">${blockListHtml}</div></div>
+    <div class="caption" style="margin-top:6px">차단을 해제해도 이전 팔로우 관계는 자동으로 복원되지 않습니다.</div>`;
+}
+
+function renderReportModal() {
+  const r = state.social.report;
+  if (!r.open) return "";
+  const options = REPORT_REASONS.map(x =>
+    `<label style="display:flex;gap:6px;align-items:center;margin-right:10px">
+      <input type="radio" name="sns-report-reason" value="${x.id}" ${r.reason===x.id?"checked":""}/> ${escapeHTML(x.label)}
+    </label>`
+  ).join("");
+  return `
+    <div class="sns-modal-backdrop">
+      <div class="sns-modal" role="dialog" aria-label="신고">
+        <div style="font-weight:800;margin-bottom:6px">신고 대상</div>
+        <div class="caption" style="margin-bottom:10px">${escapeHTML(r.open.target_type==="user"?"사용자":"기록")} · ${escapeHTML(r.open.label||"")}</div>
+        <div class="form-row" style="margin:0">
+          <label>사유</label>
+          <div style="display:flex;flex-wrap:wrap;gap:4px" id="sns-report-reasons">${options}</div>
+        </div>
+        <div class="form-row">
+          <label>상세 (선택, 최대 1000자)</label>
+          <textarea id="sns-report-detail" maxlength="1000" placeholder="보조 설명을 적어 주세요">${escapeHTML(r.detail||"")}</textarea>
+        </div>
+        <div class="caption" id="sns-report-msg" role="status" aria-live="polite">${escapeHTML(r.msg||"")}</div>
+        <div class="form-actions">
+          <button class="btn-primary" data-action="social-report-submit" ${r.submitting?"disabled":""}>${r.submitting?"전송 중…":"신고 접수"}</button>
+          <button class="btn-link" data-action="social-report-cancel">취소</button>
+        </div>
+      </div>
+    </div>`;
+}
+
+export function renderFeedPaneHtml() { return renderFeedPane(); }
+export function renderReportModalHtml() { return renderReportModal(); }
+export function renderSearchListHtml() {
+  const s = state.social.search;
+  if (s.loading) return `<div class="caption">검색 중…</div>`;
+  if (s.error) return `<div class="caption" style="color:var(--warn)">검색 실패: ${escapeHTML(s.error)}</div>`;
+  if (!s.q) return `<div class="caption">닉네임 2자 이상을 입력하세요. 자신·차단한 사용자·비공개 사용자는 결과에 나오지 않습니다.</div>`;
+  if (s.q.length < 2) return `<div class="caption">2자 이상 입력하세요.</div>`;
+  if (!s.items || s.items.length === 0) return `<div class="caption">"${escapeHTML(s.q)}" 검색 결과가 없습니다.</div>`;
+  return s.items.map(u => renderUserRow(u, { includeBlock: true })).join("");
+}
+export function renderConnListHtml() {
+  const c = state.social.connections;
+  if (c.loading && !c.items) return `<div class="caption">불러오는 중…</div>`;
+  if (c.error) return `<div class="caption" style="color:var(--warn)">로드 실패: ${escapeHTML(c.error)}</div>`;
+  if (!c.items || c.items.length === 0) return `<div class="caption">아직 ${escapeHTML(CONN_KINDS.find(k=>k.id===c.kind)?.label||"")} 목록이 비어 있습니다.</div>`;
+  return c.items.map(u => renderUserRow(u, { includeBlock: true })).join("");
+}
+export function renderBlocksListHtml() {
+  const b = state.social.blocks;
+  if (b.loading && !b.items) return `<div class="caption">불러오는 중…</div>`;
+  if (b.error) return `<div class="caption" style="color:var(--warn)">로드 실패: ${escapeHTML(b.error)}</div>`;
+  if (!b.items || b.items.length === 0) return `<div class="caption">차단한 사용자가 없습니다.</div>`;
+  return b.items.map(u => `
+    <div class="row" data-user-row="${escapeHTML(String(u.id))}">
+      <div class="row-tight" style="gap:8px">
+        <span class="avatar">${escapeHTML((u.nickname||"?")[0])}</span>
+        <div>
+          <div style="font-weight:800">${escapeHTML(u.nickname||"")} ${u.team_code?`<span class="pill-k">${escapeHTML(u.team_code)}</span>`:""}</div>
+        </div>
+      </div>
+      <button class="chip" data-action="social-unblock" data-value="${escapeHTML(String(u.id))}" ${state.social.pending[`unblock:${u.id}`]?"disabled":""}>${state.social.pending[`unblock:${u.id}`]?"해제 중":"차단 해제"}</button>
+    </div>`).join("");
+}
+
 export function screen_clubhouse() {
+  const sub = state.social.subtab || "feed";
+  const paneHtml = {
+    feed: renderFeedPane(),
+    friend: renderFriendPane(),
+    crew: renderCrewPreviewPane(),
+    rank: renderRankPreviewPane(),
+  };
+  const segBtn = (id, label) =>
+    `<button class="${sub===id?"active":""}" data-seg="${id}">${escapeHTML(label)}</button>`;
+
+  return `${statusbar()}${appbar()}
+  <div class="content">
+    <h1 class="page-title">클럽하우스</h1>
+    <div class="segments" id="seg-club" style="margin-top:8px">
+      ${segBtn("feed","피드")}${segBtn("friend","친구")}${segBtn("crew","크루")}${segBtn("rank","랭킹")}
+    </div>
+
+    <div data-pane="feed" ${sub==="feed"?"":"hidden"}>${paneHtml.feed}</div>
+    <div data-pane="friend" ${sub==="friend"?"":"hidden"}>${paneHtml.friend}</div>
+    <div data-pane="crew" ${sub==="crew"?"":"hidden"}>${paneHtml.crew}</div>
+    <div data-pane="rank" ${sub==="rank"?"":"hidden"}>${paneHtml.rank}</div>
+  </div>
+  ${renderReportModal()}
+  ${tabbar("clubhouse")}${homeIndicator()}`;
+}
+
+// Original 12-screen clubhouse renderer, preserved verbatim from HEAD
+// screens.js for the design/capture pipeline. It MUST NOT call any live SNS
+// APIs or touch real-user state; it only reads fixtures (friendsFeed, crews,
+// rankings) so PNG regeneration / board.html / design.html stay deterministic
+// even if the live SNS layout changes. The live clubhouse is screen_clubhouse.
+export function screen_clubhouse_capture() {
   const feed = friendsFeed.map(f => `
     <div class="ticket" style="margin-top:10px">
       <div class="row-tight" style="gap:10px">
@@ -390,6 +709,44 @@ export function screen_clubhouse() {
     </div>
   </div>
   ${tabbar("clubhouse")}${homeIndicator()}`;
+}
+
+function renderCrewPreviewPane() {
+  const crewCards = crews.map(c => `
+    <div class="ticket" style="margin-top:10px">
+      <div class="row" style="padding:0">
+        <div class="row-tight">
+          <span class="avatar">${escapeHTML(c.name[0])}</span>
+          <div>
+            <div style="font-weight:800">${escapeHTML(c.name)}</div>
+            <div class="caption">샘플 · 멤버 ${c.members}명 · ${escapeHTML(c.badge)}</div>
+          </div>
+        </div>
+      </div>
+    </div>`).join("");
+  return `
+    <h2 class="section">크루 <span class="badge-preview">아직 미구현</span></h2>
+    <div class="note">크루(그룹 채팅/멤버십)는 이번 SNS 1차 범위에 포함되지 않았습니다. 아래 카드는 디자인 미리보기용 샘플이며 실제 멤버·메시지가 아닙니다.</div>
+    ${crewCards}`;
+}
+
+function renderRankPreviewPane() {
+  const top5 = rankings.winrate.slice(0, 5).map((r, i) => `
+    <div class="row">
+      <div class="row-tight">
+        <span style="width:22px;text-align:center;font-weight:800;color:var(--forest)">${i+1}</span>
+        <span class="pill-k">${escapeHTML(r.team)}</span>
+        <span style="font-weight:700">${escapeHTML(r.nickname)}</span>
+        ${r.me ? `<span class="badge-preview">나</span>` : ""}
+      </div>
+      <div style="font-weight:800;color:var(--forest)">${r.value.toFixed(1)}%
+        <span class="caption">N=${r.n}</span></div>
+    </div>`).join("");
+  return `
+    <h2 class="section">랭킹 미리보기 <span class="badge-preview">샘플</span></h2>
+    <div class="note">아래 수치는 서버 샘플이며, 다른 사용자의 비공개 통계는 포함되지 않습니다.</div>
+    <div class="ticket" style="margin-top:8px">${top5}</div>
+    <button class="cta-ghost" data-nav="ranking" style="margin-top:10px;width:100%">전체 랭킹 보기</button>`;
 }
 
 // ---------------------------------------------------------------- 04 discovery
@@ -875,6 +1232,9 @@ export const SCREENS = {
   home: { title: "홈", fn: screen_home },
   calendar: { title: "캘린더", fn: screen_calendar },
   clubhouse: { title: "클럽하우스", fn: screen_clubhouse },
+  // Capture/design-only variant — used by app.js when capture=1 and by
+  // board.html / design.html directly. Keeps PNG pack deterministic.
+  "clubhouse-capture": { title: "클럽하우스", fn: screen_clubhouse_capture },
   discovery: { title: "선수탐색", fn: screen_discovery },
   my: { title: "마이", fn: screen_my },
   record: { title: "직관 기록하기", fn: screen_record },

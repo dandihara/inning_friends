@@ -20,11 +20,14 @@
     const grid = document.getElementById("board-grid");
     SCREEN_ORDER.forEach((id, i) => {
       const num = String(i+1).padStart(2, "0");
+      // Design board always uses the capture/sample clubhouse so the 12-screen
+      // layout matches the original PNG pack and doesn't drift with live SNS.
+      const def = (id === "clubhouse" && SCREENS["clubhouse-capture"]) ? SCREENS["clubhouse-capture"] : SCREENS[id];
       const tile = document.createElement("div");
       tile.className = "board-tile";
       tile.innerHTML = `
-        <div class="screen" data-screen="${id}">${SCREENS[id].fn()}</div>
-        <div class="label"><span class="num">${num}</span>${SCREENS[id].title}</div>`;
+        <div class="screen" data-screen="${id}">${def.fn()}</div>
+        <div class="label"><span class="num">${num}</span>${def.title}</div>`;
       grid.appendChild(tile);
     });
   </script>
