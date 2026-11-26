@@ -8,6 +8,9 @@
 </head>
 <body class="single">
   <div id="app"></div>
+  <!-- Google Identity Services script is loaded lazily by app.js only when the
+       server reports a configured client_id, so this build works offline and
+       never pings Google without configuration. -->
   <script type="module" src="/assets/app.js"></script>
 </body>
 </html>

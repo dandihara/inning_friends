@@ -5,3 +5,10 @@ pydantic>=2.6
 # httpx 는 AI 서비스와의 HTTP 경계(app/integrations/ai_client.py) 및 테스트에서 사용.
 httpx>=0.27
 pytest>=8.0
+# RSA-signed token regression fixtures (development/test dependency).
+cryptography>=38.0.3
+# Google Identity Services ID-token verification (JWKS + signature). No client
+# secret is required for the GIS web ID-token callback flow.
+google-auth[requests]>=2.29
+requests>=2.31
+python-dotenv>=1.0

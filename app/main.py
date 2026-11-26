@@ -11,6 +11,7 @@ from sqlalchemy import and_, delete, insert, select, update
 from sqlalchemy.exc import IntegrityError
 
 from .auth import demo_mode_enabled, issue_token, require_demo_mode, require_user
+from .auth_routes import router as auth_router
 from .db import attendances, engine, games, init_db, stadiums, teams, users
 from .schemas import AttendanceIn, AttendancePatch, SignupIn, TokenOut
 from .seed import demo_user_id, seed_all
@@ -23,6 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 WEB_DIR = ROOT / "web"
 
 app = FastAPI(title="가칭 이닝메이트 / INNINGMATE")
+app.include_router(auth_router)
 
 
 @app.on_event("startup")

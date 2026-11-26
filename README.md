@@ -3,6 +3,7 @@
 로컬에서 바로 돌아가는 야구 직관 기록 모바일 프로토타입과 작은 백엔드, 디자인 익스포트 번들.
 브랜드/네이밍은 상표·도메인 검토 전 **가칭**이다.
 
+- Google 로그인 구현: `docs/google-login-implementation.md` · 보안 리뷰 반영 리포트 `docs/codex-google-review.md`
 - 결정 기록: `docs/joint-decisions.md`
 - 1차 리서치: `docs/research-and-decisions.md`
 - 1차 컨설팅: `docs/claude-review.md`
@@ -32,12 +33,13 @@ npm ci
 
 # 3) 루트 테스트. 격리된 임시 DB/스냅샷으로 돌아 실제 data/inningmate.sqlite3를 건드리지 않는다.
 #    연간 적재 14 건은 로컬에 raw/normalized 스냅샷이 있을 때만 실행되고, 신규 clone에서는 자동 skip.
-.venv\Scripts\python -m pytest tests       # 74 passed (로컬) / 60 passed (fresh clone)
+.venv\Scripts\python -m pytest tests       # 캡처 데이터가 없으면 해당 통합 테스트 30개만 skip
 # AI 서비스 자체 테스트는 독립 실행:
 #   cd services\ai; python -m pytest
 
 # 4) 메인 앱 서버 (기본값: 실제 DB data\inningmate.sqlite3, 포트 8765). 로컬 전용 바인딩.
-$env:DEMO_MODE = "true"
+# Google 로그인: .env.example을 .env로 복사하고 공개 Client ID를 설정.
+# 데모 체험이 필요할 때만 $env:DEMO_MODE = "true" 설정.
 .venv\Scripts\python -m uvicorn app.main:app --host 127.0.0.1 --port 8765
 
 # (선택) 격리된 QA 세션은 별도 DB/포트로 분리:
@@ -47,7 +49,19 @@ $env:DEMO_MODE = "true"
 
 Bash/macOS/Linux 에서는 `source .venv/bin/activate` 후 동일한 명령을 Unix 스타일로 (`DEMO_MODE=true ...`, 경로 구분자 `/`) 실행한다.
 
-`DEMO_MODE=false` 환경에서는 `/v1/auth/demo`·`/v1/auth/signup`·`/v1/demo/reset`이 모두 403. 외부 주소 바인딩은 금지한다.
+`DEMO_MODE` 기본값은 **false** (운영 형상). 로컬 체험용으로만 `DEMO_MODE=true` 로
+켠다. `.env` 는 서버 기동 시 1회 로드되며 (`python-dotenv`, override=False), 공개
+`GOOGLE_WEB_CLIENT_ID` 가 유효하면 로그인 화면에 Google 버튼이 뜬다. 자세한
+플로우/보안은 `docs/google-login-implementation.md` 참고.
+
+브라우저 QA:
+
+```powershell
+# UI 회귀 (DEMO_MODE=true 로컬 서버가 떠 있어야 함)
+node scripts\qa-ui-flows.mjs
+# Google 로그인 격리 E2E (ephemeral 포트 + 전용 tmp DB, 실제 Google 네트워크 없음)
+node scripts\qa-google-auth.mjs
+```
 
 브라우저에서:
 
@@ -141,12 +155,12 @@ docker compose up                   # 메인 앱만(AI 없음, 기본)
 구현된 기능 (이번 마일스톤):
 - 12개 모바일 화면, 5탭 네비, 서브탭/캘린더/티켓/랭킹/온보딩/기록 폼 — 전부 실제 API 또는 로컬 상태에 연결.
 - 로컬 FastAPI + SQLite + SQLAlchemy Core: 데모 로그인, 가입 검증, 기록 CRUD, 캘린더, 통계, 샘플 랭킹.
-- `pytest` 37건: 도메인 규칙, 2유저 소유권, 재시작 영속성, verification 자가부여 차단, DEMO_MODE 가드, 랭킹 metric/scope/verified_only 재집계.
+- 테스트: 도메인 규칙, 소유권/영속성, KBO 적재, Google 서명·nonce·CSRF·세션·가입 검증. 최신 수량은 Google 검증 보고서 참고.
 - Playwright 익스포트: 12 PNG + 보드 + 재현 ZIP + 토큰 JSON. 로컬 Chrome fallback.
 - 재사용 가능한 브라우저 QA 스크립트 + JSON 리포트.
 
 미구현 (의도적으로 가짜 구현하지 않음, 라벨 표기):
-- 실제 KBO 데이터 수집·YouTube 수집·실시간 WebSocket·사진 업로드/EXIF/pHash·WPA·유사선수·여론 AI.
+- YouTube 수집·실시간 WebSocket·사진 업로드/EXIF/pHash·WPA·유사선수·여론 AI. KBO 2026 일정·결과는 로컬에 확보했으며 실제 자료는 공개 저장소에서 제외한다.
 - 본인 인증·결제·배포·CI.
 
 ## 다음 마일스톤
@@ -155,7 +169,7 @@ docker compose up                   # 메인 앱만(AI 없음, 기본)
 
 ## 보안 참고
 
-- 외부에 노출하지 않는 **로컬 전용** 백엔드. `DEMO_MODE=true` 가 기본값이며, 그 상태에서만 `/v1/auth/demo`/`/v1/auth/signup`이 열린다.
-- `Authorization: Bearer <token>` 만 인정한다. `X-User-ID` 같은 헤더로 가장하는 것은 거부한다.
+- 현재 검증 범위는 로컬 프로토타입이다. `DEMO_MODE=false`가 기본값이며, 명시적으로 true인 개발 실행에서만 데모 로그인/가입을 허용한다.
+- Google 로그인은 만료·해지 가능한 HttpOnly 세션 쿠키를 사용하고 변경 요청에 CSRF를 검사한다. 기존 Bearer는 데모 모드에서만 인정한다. `X-User-ID` 같은 헤더로 가장할 수 없다.
 - 클라이언트는 attendance의 `verification`을 임의로 설정/수정할 수 없다 (Pydantic `extra=forbid` + 요청 모델에서 필드 제거). 서버 발급만 가능.
 - `/v1/internal/*` 는 이번 마일스톤에서 노출하지 않는다.

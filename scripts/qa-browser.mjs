@@ -134,10 +134,12 @@ async function apiTests() {
   return { tokA, tokB };
 }
 
-async function browserTests() {
+async function browserTests(token) {
   const launchOpts = { executablePath: fs.existsSync(CHROME) ? CHROME : undefined };
   const browser = await chromium.launch(launchOpts);
   const context = await browser.newContext({ viewport: { width: 420, height: 900 } });
+  // Demo QA uses an explicitly issued token; the app no longer logs in silently.
+  await context.addInitScript(value => localStorage.setItem("inningmate.token", value), token);
   const page = await context.newPage();
   const errs = [];
   page.on("pageerror", e => errs.push(String(e)));
@@ -195,8 +197,8 @@ async function browserTests() {
 }
 
 async function main() {
-  await apiTests();
-  await browserTests();
+  const { tokA } = await apiTests();
+  await browserTests(tokA);
   fs.mkdirSync(path.join(ROOT, "tmp"), { recursive: true });
   const report = {
     base: BASE, when: new Date().toISOString(),

@@ -5,7 +5,10 @@ services:
     ports:
       - "127.0.0.1:8765:8765"
     environment:
-      - DEMO_MODE=true
+      - DEMO_MODE=${DEMO_MODE:-false}
+      - GOOGLE_WEB_CLIENT_ID=${GOOGLE_WEB_CLIENT_ID:-}
+      - APP_ORIGIN=${APP_ORIGIN:-http://localhost:8765}
+      - SESSION_COOKIE_SECURE=${SESSION_COOKIE_SECURE:-false}
       - INNINGMATE_DB=/data/inningmate.sqlite3
       # AI 서비스 URL. --profile ai 미사용 시 호출은 AIUnavailable 로 실패한다 (의도된 동작).
       - AI_SERVICE_URL=http://ai:8780

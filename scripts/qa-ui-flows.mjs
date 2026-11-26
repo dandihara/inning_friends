@@ -53,7 +53,7 @@ async function main() {
   page.on("console", m => { if (m.type() === "error") pageErrors.push(m.text()); });
 
   // 토큰 초기화를 위해 localStorage를 origin 로드 후 지운다.
-  await page.goto(`${BASE}/?screen=onboarding`);
+  await page.goto(`${BASE}/?screen=onboarding&demo=1`);
   await page.evaluate(() => localStorage.clear());
   await page.reload();
   await waitScreen(page, "onboarding");

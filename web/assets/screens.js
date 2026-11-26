@@ -513,6 +513,10 @@ export function screen_my() {
         <div>로컬 토큰·채팅 지우기</div>
         <button class="chip" id="btn-local-clear">지우기</button>
       </div>
+      <div class="row">
+        <div>로그아웃</div>
+        <button class="chip" id="btn-logout" type="button">로그아웃</button>
+      </div>
       <div id="my-save-msg" class="caption"></div>
     </div>
 

@@ -7,6 +7,6 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app ./app
 COPY web ./web
-ENV DEMO_MODE=true
+ENV DEMO_MODE=false
 EXPOSE 8765
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8765"]

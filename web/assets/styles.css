@@ -350,3 +350,38 @@ h2.section { font-size: 15px; margin: 18px 0 8px; letter-spacing: -0.2px; }
   position: absolute; left: 20px; top: 48px;
   display: inline-flex; gap: 4px; align-items: center; z-index: 2;
 }
+
+/* --- Google login + onboarding (uses existing tokens only) --- */
+.login-wrap {
+  max-width: 420px; margin: 0 auto; padding: 24px;
+  background: var(--card); border-radius: var(--radius);
+  color: var(--ink);
+}
+.login-title { font-size: 20px; margin: 0 0 8px 0; color: var(--forest); }
+.login-desc  { color: var(--mute); font-size: 14px; margin: 0 0 16px 0; }
+.login-gis   { margin: 16px 0; min-height: 44px; }
+.login-msg   { color: var(--warn); min-height: 20px; margin-top: 10px; font-size: 13px; }
+.login-unavail { color: var(--mute); font-size: 13px; }
+.login-sep   { border: 0; border-top: 1px solid var(--line); margin: 24px 0; }
+.login-demo-title { font-size: 15px; color: var(--ink); margin: 0 0 4px 0; }
+.login-demo-desc  { font-size: 13px; color: var(--mute); margin: 0 0 10px 0; }
+.form-row { display: block; margin: 12px 0; font-size: 14px; color: var(--ink); }
+.form-row input, .form-row select {
+  display: block; margin-top: 6px; width: 100%; padding: 10px 12px;
+  border-radius: 10px; border: 1px solid var(--line); font-size: 14px;
+  background: var(--card); color: var(--ink); font-family: var(--font-kr);
+}
+.form-actions { display: flex; gap: 10px; align-items: center; margin-top: 16px; }
+.btn-primary {
+  background: var(--forest); color: var(--ivory); border: 0; padding: 10px 16px;
+  border-radius: 10px; font-weight: 600; cursor: pointer;
+}
+.btn-secondary {
+  background: var(--lime); color: var(--ink); border: 0; padding: 10px 16px;
+  border-radius: 10px; font-weight: 600; cursor: pointer;
+}
+.btn-link {
+  background: transparent; color: var(--forest); border: 0;
+  padding: 10px 6px; cursor: pointer; text-decoration: underline;
+  font-family: var(--font-kr);
+}

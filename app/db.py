@@ -99,6 +99,73 @@ sessions = Table(
     Column("token", String(64), primary_key=True),
     Column("user_id", Integer, nullable=False),
     Column("created_at", DateTime, nullable=False),
+    # Cookie sessions (kind='cookie'):
+    #   ``token`` = short random lookup id (NOT the credential by itself)
+    #   ``secret_hash`` = SHA-256(session_secret) — the actual authenticator
+    #   ``csrf_hash``   = SHA-256(csrf_token)
+    # Cookie value is ``id.secret``; the server looks up by id then
+    # constant-time compares SHA-256(secret) against ``secret_hash``. A DB
+    # read never reveals a reusable cookie.
+    # Legacy bearer rows (kind='bearer') still use ``token`` as the secret.
+    # ``token_hash`` is retained as a legacy column (older unpublished cookie
+    # sessions stored csrf hash there); it is NEVER used for authentication.
+    Column("token_hash", String(64), nullable=True),
+    Column("secret_hash", String(64), nullable=True),
+    Column("csrf_hash", String(64), nullable=True),
+    Column("kind", String(16), nullable=False, default="bearer"),
+    Column("expires_at", DateTime, nullable=True),
+    Column("revoked_at", DateTime, nullable=True),
+)
+
+user_identities = Table(
+    "user_identities", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("user_id", Integer, nullable=False),
+    Column("provider", String(16), nullable=False),
+    Column("subject", String(255), nullable=False),
+    Column("email", String(255), nullable=True),
+    Column("email_verified", Integer, nullable=False, default=0),
+    Column("display_name", String(255), nullable=True),
+    Column("linked_at", DateTime, nullable=False),
+    Column("last_login_at", DateTime, nullable=True),
+    UniqueConstraint("provider", "subject", name="uq_identity_provider_subject"),
+)
+
+# Short-lived server-side challenges for in-flight social logins. Rows are
+# single-use: ``used_at`` is set atomically on claim. Each row is bound to the
+# browser that initiated the attempt via ``binding_hash`` (sha256 of the
+# HttpOnly binding cookie value), so a different browser possessing a leaked
+# pending_id+csrf cannot finalise registration.
+pending_registrations = Table(
+    "pending_registrations", metadata,
+    Column("id", String(64), primary_key=True),
+    Column("provider", String(16), nullable=False),
+    Column("subject", String(255), nullable=False),
+    Column("email", String(255), nullable=True),
+    Column("email_verified", Integer, nullable=False, default=0),
+    Column("display_name", String(255), nullable=True),
+    Column("csrf_hash", String(64), nullable=False),
+    Column("binding_hash", String(64), nullable=True),
+    Column("created_at", DateTime, nullable=False),
+    Column("expires_at", DateTime, nullable=False),
+    Column("used_at", DateTime, nullable=True),
+)
+
+
+# Server-stored in-flight Google login attempts. A row is created BEFORE the
+# browser initialises GIS; the browser proves possession via (a) a server-set
+# HttpOnly ``im_attempt`` binding cookie and (b) an unpredictable CSRF header
+# echoed from JSON state. The row is single-use (``used_at IS NULL`` guard on
+# a conditional UPDATE) and short-lived (``expires_at``).
+login_attempts = Table(
+    "login_attempts", metadata,
+    Column("id", String(64), primary_key=True),
+    Column("nonce", String(64), nullable=False),
+    Column("csrf_hash", String(64), nullable=False),
+    Column("binding_hash", String(64), nullable=False),
+    Column("created_at", DateTime, nullable=False),
+    Column("expires_at", DateTime, nullable=False),
+    Column("used_at", DateTime, nullable=True),
 )
 
 meta_kv = Table(
@@ -146,6 +213,35 @@ _GAMES_ADDED_COLUMNS = [
 ]
 
 
+_SESSIONS_ADDED_COLUMNS = [
+    ("token_hash", "VARCHAR(64)"),
+    ("secret_hash", "VARCHAR(64)"),
+    ("csrf_hash", "VARCHAR(64)"),
+    ("kind", "VARCHAR(16) NOT NULL DEFAULT 'bearer'"),
+    ("expires_at", "DATETIME"),
+    ("revoked_at", "DATETIME"),
+]
+
+_PENDING_ADDED_COLUMNS = [
+    ("binding_hash", "VARCHAR(64)"),
+]
+
+
+def _migrate_sessions_columns(eng: Engine) -> None:
+    insp = inspect(eng)
+    if "sessions" not in insp.get_table_names():
+        return
+    existing = {c["name"] for c in insp.get_columns("sessions")}
+    with eng.begin() as conn:
+        for name, ddl in _SESSIONS_ADDED_COLUMNS:
+            if name not in existing:
+                conn.execute(text(f"ALTER TABLE sessions ADD COLUMN {name} {ddl}"))
+        conn.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_sessions_token_hash "
+            "ON sessions(token_hash) WHERE token_hash IS NOT NULL"
+        ))
+
+
 def _migrate_games_columns(eng: Engine) -> None:
     """Idempotent ADD COLUMN for provenance fields on existing games tables."""
     insp = inspect(eng)
@@ -166,10 +262,43 @@ def _migrate_games_columns(eng: Engine) -> None:
         ))
 
 
+def _migrate_pending_columns(eng: Engine) -> None:
+    insp = inspect(eng)
+    if "pending_registrations" not in insp.get_table_names():
+        return
+    existing = {c["name"] for c in insp.get_columns("pending_registrations")}
+    with eng.begin() as conn:
+        for name, ddl in _PENDING_ADDED_COLUMNS:
+            if name not in existing:
+                conn.execute(text(f"ALTER TABLE pending_registrations ADD COLUMN {name} {ddl}"))
+
+
+def _invalidate_legacy_cookie_sessions(eng: Engine) -> None:
+    """Older unpublished cookie-session rows stored only a csrf hash in
+    token_hash and the cookie value as ``token`` (effectively a plaintext
+    credential). Those rows are not reusable under the new scheme (secret_hash
+    is NULL) but we also mark them revoked so a DB dump of legacy rows can
+    never be replayed if the auth code ever tolerates NULL secret_hash."""
+    insp = inspect(eng)
+    if "sessions" not in insp.get_table_names():
+        return
+    cols = {c["name"] for c in insp.get_columns("sessions")}
+    if "secret_hash" not in cols or "revoked_at" not in cols:
+        return
+    with eng.begin() as conn:
+        conn.execute(text(
+            "UPDATE sessions SET revoked_at = CURRENT_TIMESTAMP "
+            "WHERE kind='cookie' AND secret_hash IS NULL AND revoked_at IS NULL"
+        ))
+
+
 def init_db() -> None:
     eng = engine()
     metadata.create_all(eng)
     _migrate_games_columns(eng)
+    _migrate_sessions_columns(eng)
+    _migrate_pending_columns(eng)
+    _invalidate_legacy_cookie_sessions(eng)
 
 
 def reset_db() -> None:

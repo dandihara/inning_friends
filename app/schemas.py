@@ -36,3 +36,17 @@ class TokenOut(BaseModel):
     token: str
     user_id: int
     nickname: str
+
+
+class GoogleCredentialIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    credential: str = Field(min_length=10, max_length=8192)
+    attempt_id: str = Field(min_length=10, max_length=128)
+
+
+class PendingCompleteIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    pending_id: str = Field(min_length=10, max_length=128)
+    nickname: str = Field(min_length=2, max_length=16)
+    birthdate: str
+    team_code: str

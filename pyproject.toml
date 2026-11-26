@@ -10,10 +10,18 @@ dependencies = [
     "pydantic>=2.6",
     # app/integrations/ai_client.py 가 AI 서비스와 HTTP 통신하는 런타임 의존성.
     "httpx>=0.27",
+    # Google Identity Services ID-token verification (public web OAuth client,
+    # no secret needed under the GIS JS callback flow).
+    "google-auth[requests]>=2.29",
+    # Explicit requests pin so the google-auth transport is always present.
+    "requests>=2.31",
+    # Project-root .env loader. Optional at runtime (we have a minimal fallback
+    # parser), but declared so a clean install is self-sufficient.
+    "python-dotenv>=1.0",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0"]
+dev = ["pytest>=8.0", "cryptography>=38.0.3"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
