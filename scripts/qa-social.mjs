@@ -184,6 +184,9 @@ async function main() {
     // ---- Mutual friend badge appears on A's side after re-search
     await visibleSearch(pageA, B.nickname.slice(0, 6));
     await pageA.waitForSelector(bRowSel, { state: "visible" });
+    // The old search row can remain visible while the debounced refresh is
+    // in flight; wait for the new relation rather than counting the stale DOM.
+    await pageA.locator(`#sns-search-list ${bRowSel} .sns-badge-friend`).waitFor({ state: "visible" });
     const friendBadge = await pageA.locator(`${bRowSel} .sns-badge-friend`).count();
     if (friendBadge > 0) ok("A sees mutual '친구' badge for B");
     else fail("A sees mutual '친구' badge for B", "badge missing");

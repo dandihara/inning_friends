@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from pathlib import Path
+import os
 
 from fastapi import Depends, FastAPI, HTTPException, Query, status
 from fastapi.responses import FileResponse
@@ -28,7 +29,10 @@ WEB_DIR = ROOT / "web"
 app = FastAPI(title="가칭 이닝메이트 / INNINGMATE")
 app.include_router(auth_router)
 app.include_router(social_router)
-app.include_router(crew_router)
+# Preserve the separately prepared crew backend, but keep this friends-SNS
+# milestone's deployed API surface limited until crew UI/review is complete.
+if os.environ.get("FEATURE_CREWS", "false").lower() in {"1", "true", "yes"}:
+    app.include_router(crew_router)
 
 
 @app.on_event("startup")

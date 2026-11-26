@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 
 from fastapi.testclient import TestClient
 from sqlalchemy import func, insert, select, update
+import pytest
 
 from app import main as main_mod
 from app.auth import COOKIE_NAME, CSRF_COOKIE_NAME, issue_cookie_session
@@ -21,6 +22,16 @@ from app.db import attendances, engine, games, init_db, users
 from tests import test_social as ts
 
 ORIGIN = ts.ORIGIN
+
+
+@pytest.fixture(autouse=True)
+def enable_parked_crew_router_in_isolated_tests():
+    """Crew-specific tests opt in; production main leaves this router parked."""
+    from app.crew_routes import router
+    original = list(main_mod.app.router.routes)
+    main_mod.app.include_router(router)
+    yield
+    main_mod.app.router.routes[:] = original
 
 
 # ---------- fixtures ---------------------------------------------------------
