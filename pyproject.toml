@@ -1,0 +1,20 @@
+[project]
+name = "inningmate"
+version = "0.1.0"
+description = "가칭 이닝메이트 / INNINGMATE - 로컬 야구 직관 기록 프로토타입"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.29",
+    "SQLAlchemy>=2.0",
+    "pydantic>=2.6",
+    # app/integrations/ai_client.py 가 AI 서비스와 HTTP 통신하는 런타임 의존성.
+    "httpx>=0.27",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

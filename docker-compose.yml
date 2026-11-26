@@ -1,0 +1,33 @@
+services:
+  api:
+    build: .
+    container_name: inningmate-api
+    ports:
+      - "127.0.0.1:8765:8765"
+    environment:
+      - DEMO_MODE=true
+      - INNINGMATE_DB=/data/inningmate.sqlite3
+      # AI 서비스 URL. --profile ai 미사용 시 호출은 AIUnavailable 로 실패한다 (의도된 동작).
+      - AI_SERVICE_URL=http://ai:8780
+      - AI_SERVICE_TIMEOUT=2.5
+    volumes:
+      - ./data:/data
+
+  # 독립 AI 서비스. `docker compose --profile ai up` 로만 기동된다.
+  # 기본 앱 이미지는 AI 의존성/모델 가중치를 포함하지 않는다.
+  ai:
+    profiles: ["ai"]
+    build:
+      context: ./services/ai
+      dockerfile: Dockerfile
+    container_name: inningmate-ai
+    ports:
+      - "127.0.0.1:8780:8780"
+    environment:
+      - INNINGMATE_AI_HOST=0.0.0.0
+      - INNINGMATE_AI_PORT=8780
+      - INNINGMATE_AI_MODEL_PROVIDER=unconfigured
+    volumes:
+      # 모델 가중치/캐시는 호스트 볼륨 주입. 이미지에 포함하지 않는다.
+      - ./services/ai/modelcache:/srv/ai/modelcache
+      - ./services/ai/artifacts:/srv/ai/artifacts

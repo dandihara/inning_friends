@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>디자인 갤러리 · 가칭 이닝메이트</title>
+<link rel="stylesheet" href="/assets/styles.css"/>
+</head>
+<body class="gallery">
+  <div class="gallery-wrap">
+    <header class="gallery-head">
+      <h1>가칭 이닝메이트 / INNINGMATE — 디자인 갤러리</h1>
+      <p>12 스크린 · 390×844 CSS px · 모든 수치는 샘플 데이터. 좌측 라벨은 익스포트 번호와 동일.</p>
+    </header>
+    <div class="gallery-grid" id="grid"></div>
+  </div>
+  <script type="module">
+    import { SCREENS, SCREEN_ORDER } from "/assets/screens.js";
+    const grid = document.getElementById("grid");
+    SCREEN_ORDER.forEach((id, i) => {
+      const num = String(i+1).padStart(2, "0");
+      const item = document.createElement("div");
+      item.className = "gallery-item";
+      item.innerHTML = `
+        <div class="label">${num} · ${SCREENS[id].title} <span class="caption" style="color:#8B9C92">(${id})</span></div>
+        <div class="screen" data-screen="${id}">${SCREENS[id].fn()}</div>`;
+      grid.appendChild(item);
+    });
+  </script>
+</body>
+</html>

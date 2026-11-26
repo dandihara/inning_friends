@@ -1,0 +1,14 @@
+{
+  "name": "inningmate-proto",
+  "version": "1.0.0",
+  "private": true,
+  "description": "가칭 이닝메이트 / INNINGMATE 로컬 프로토타입의 디자인 익스포트·브라우저 QA 스크립트.",
+  "scripts": {
+    "export": "node scripts/export-design.mjs",
+    "qa:browser": "node scripts/qa-browser.mjs",
+    "qa:ui": "node scripts/qa-ui-flows.mjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.65.1"
+  }
+}

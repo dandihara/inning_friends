@@ -1,0 +1,30 @@
+[project]
+name = "inningmate-ai"
+version = "0.1.0"
+description = "이닝메이트 AI 서비스 — 모델/임베딩/파이프라인 경계. 메인 앱과 HTTP로만 연결된다."
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.29",
+    "pydantic>=2.6",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "httpx>=0.27"]
+# 실제 모델/임베딩 백엔드가 결정되면 아래 extras를 통해만 설치한다.
+# 메인 앱 이미지에는 절대 포함되지 않는다.
+model = [
+    # "sentence-transformers>=2.7",
+    # "torch>=2.2",
+]
+
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

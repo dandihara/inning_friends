@@ -1,0 +1,69 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Secrets / environment
+.env
+.env.*
+!.env.example
+
+# Runtime databases, backups, legacy artifacts (locally only — not for publication)
+data/
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+
+# Local tmp / QA artifacts (keep locally)
+tmp/
+
+# KBO raw + normalized captured data (reuse permission not established).
+# Importer/normalizer code is public; captured records stay local.
+data-import/kbo/raw/
+data-import/kbo/normalized/
+
+# Internal Claude/Codex runtime handoff state, logs, prompts
+docs/claude-*.log
+docs/claude-*.txt
+docs/claude-return.md
+docs/claude-task-state.json
+docs/continuation-state.json
+docs/proposal-extracted.txt
+docs/github-auth-current.md
+docs/ui-polish-complete.flag
+CLAUDE_HANDOFF.md
+
+# AI service: 독립 venv/모델 가중치/캐시/아티팩트. 저장소/이미지에 포함 금지.
+services/ai/.venv/
+services/ai/modelcache/
+services/ai/artifacts/
+services/ai/.env
+services/ai/**/*.pt
+services/ai/**/*.bin
+services/ai/**/*.onnx
+services/ai/**/*.safetensors
+
+# Build outputs
+dist/
+build/
+*.egg
+
+# Claude Code settings local overrides
+.claude/settings.local.json

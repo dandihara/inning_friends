@@ -1,0 +1,47 @@
+{
+  "file": "data-import/kbo/normalized/games-2026-regular-annual.json",
+  "database": "sqlite:///<INNINGMATE_DB>",
+  "dry_run": false,
+  "schema_version": "inningmate.kbo.games.v1",
+  "raw_sha256": "982740ac88aff0ea1fb7fb7c26b2de332ca66a6cb358e5cb1f65f65d752d0a55",
+  "raw_sha_verified": true,
+  "fetched_at": "2026-11-25T08:41:41.007643+00:00",
+  "source_url": "https://www.koreabaseball.com/ws/Schedule.asmx/GetScheduleList",
+  "total_source_rows": 793,
+  "inserted": 0,
+  "updated": 0,
+  "unchanged": 793,
+  "rejected": 0,
+  "status_counts": {
+    "final": 720,
+    "canceled": 73
+  },
+  "missing_external_ids": 73,
+  "draw_games": 17,
+  "stadium_counts": {
+    "SJM": 157,
+    "DGS": 81,
+    "ICM": 77,
+    "CWM": 82,
+    "DJH": 79,
+    "BSS": 79,
+    "GWJ": 83,
+    "SWK": 79,
+    "GGC": 73,
+    "PHG": 3
+  },
+  "backup_path": "data/backups/inningmate.20261125T084914Z.sqlite3",
+  "before_counts": {
+    "total": 825,
+    "sample": 18,
+    "official": 807
+  },
+  "after_counts": {
+    "total": 825,
+    "sample": 18,
+    "official": 807
+  },
+  "errors": [],
+  "started_at": "2026-11-25T08:49:14Z",
+  "completed_at": "2026-11-25T08:49:15Z"
+}

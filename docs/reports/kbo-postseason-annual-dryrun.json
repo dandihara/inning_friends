@@ -1,0 +1,40 @@
+{
+  "file": "data-import/kbo/normalized/games-2026-postseason-annual.json",
+  "database": "sqlite:///<INNINGMATE_DB>",
+  "dry_run": true,
+  "schema_version": "inningmate.kbo.games.v1",
+  "raw_sha256": "46d0a9c02d80a67fd236ca785ef1e6bf4b0aa5053bab6d8561fba49d268b7af6",
+  "raw_sha_verified": true,
+  "fetched_at": "2026-11-25T08:41:43.096089+00:00",
+  "source_url": "https://www.koreabaseball.com/ws/Schedule.asmx/GetScheduleList",
+  "total_source_rows": 14,
+  "inserted": 0,
+  "updated": 0,
+  "unchanged": 0,
+  "rejected": 0,
+  "status_counts": {
+    "final": 14
+  },
+  "missing_external_ids": 0,
+  "draw_games": 0,
+  "stadium_counts": {
+    "SJM": 2,
+    "GWJ": 4,
+    "DGS": 6,
+    "SWK": 2
+  },
+  "backup_path": null,
+  "before_counts": {
+    "total": 126,
+    "sample": 18,
+    "official": 108
+  },
+  "after_counts": {
+    "total": 126,
+    "sample": 18,
+    "official": 108
+  },
+  "errors": [],
+  "started_at": "2026-11-25T08:48:57Z",
+  "completed_at": "2026-11-25T08:48:57Z"
+}

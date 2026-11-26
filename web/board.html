@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8"/>
+<title>Board · INNINGMATE</title>
+<link rel="stylesheet" href="/assets/styles.css"/>
+</head>
+<body class="capture">
+  <div class="board" id="board">
+    <div class="board-header">
+      <div>
+        <h1>가칭 이닝메이트 / INNINGMATE</h1>
+        <p>12 화면 전체 보드 · 모든 수치는 샘플 데이터 · 2026 시즌 결산 미리보기</p>
+      </div>
+    </div>
+    <div class="board-grid" id="board-grid"></div>
+  </div>
+  <script type="module">
+    import { SCREENS, SCREEN_ORDER } from "/assets/screens.js";
+    const grid = document.getElementById("board-grid");
+    SCREEN_ORDER.forEach((id, i) => {
+      const num = String(i+1).padStart(2, "0");
+      const tile = document.createElement("div");
+      tile.className = "board-tile";
+      tile.innerHTML = `
+        <div class="screen" data-screen="${id}">${SCREENS[id].fn()}</div>
+        <div class="label"><span class="num">${num}</span>${SCREENS[id].title}</div>`;
+      grid.appendChild(tile);
+    });
+  </script>
+</body>
+</html>

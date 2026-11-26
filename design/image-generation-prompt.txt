@@ -1,0 +1,5 @@
+Tool: built-in image_gen (not API/CLI).
+Use case: illustration-story.
+Asset: original warm editorial illustration for provisional 이닝메이트 baseball attendance diary and friend-crew app.
+Prompt: Three original baseball fan creatures sharing a day at an imaginary stadium: an ivory baseball-shaped fan in a plain green cap and scarf holding a lime ticket, an abstract orange tiger fan, and a green friendly dinosaur fan. Collectible young-adult illustration, screenprint grain, refined playful shapes, wide composition with open ivory space on the left and stadium on the right. Forest #153E35, ivory #F7F4EB, lime #D9F278, orange #EE8054. No text, letters, numerals, official team logos, real player portraits, official mascots, or watermarks. Landscape 3:2, warm ivory background.
+The full prompt used is preserved in the Codex conversation tool call. This file records the reproducible art brief. Generated illustration is a concept asset, not a completed ten-team mascot library.

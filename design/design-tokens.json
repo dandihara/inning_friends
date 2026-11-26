@@ -1,0 +1,38 @@
+{
+  "$schema": "https://design-tokens.github.io/community-group/format/",
+  "brand": {
+    "name": "가칭 이닝메이트 / INNINGMATE",
+    "status": "working-name",
+    "wordmark": "INNINGMATE"
+  },
+  "color": {
+    "forest":  { "value": "#153E35", "description": "주요 브랜드 · 잔디" },
+    "ivory":   { "value": "#F7F4EB", "description": "배경 · 티켓 종이" },
+    "lime":    { "value": "#D9F278", "description": "강조 · 전광판 포인트" },
+    "orange":  { "value": "#EE8054", "description": "주요 CTA · 글러브/흙" },
+    "ink":     { "value": "#20382E", "description": "본문 텍스트" },
+    "ink-2":   { "value": "#3A5B4C", "description": "서브 텍스트" },
+    "mute":    { "value": "#8B9C92", "description": "보조·비활성" },
+    "line":    { "value": "#D7D1BF", "description": "구분선" },
+    "card":    { "value": "#FFFEF8", "description": "카드 배경" },
+    "ok":      { "value": "#2F7D4F", "description": "승" },
+    "warn":    { "value": "#B7471B", "description": "패" },
+    "tie":     { "value": "#7B6A3C", "description": "무" }
+  },
+  "typography": {
+    "family": "Pretendard, Apple SD Gothic Neo, Malgun Gothic, Segoe UI, Tahoma, sans-serif",
+    "numeric": "tabular-nums",
+    "scale": {
+      "display": 32, "title": 22, "section": 15, "body": 14, "caption": 11, "label": 10
+    }
+  },
+  "radius": { "card": 18, "chip": 999, "cell": 10 },
+  "spacing": { "xs": 4, "sm": 8, "md": 12, "lg": 16, "xl": 24 },
+  "frame": { "width": 390, "height": 844, "export_scale": 2 },
+  "notes": [
+    "보라/퍼플 그라디언트 금지",
+    "KBO 10개 팀 약칭 텍스트만 사용. 실제 로고/유니폼/선수 사진 사용 금지",
+    "모든 수치·선수명은 샘플. 라벨에 '샘플 데이터' 또는 '가상 데이터' 표기 필수",
+    "YouTube Shorts 분류는 180초 기준만으로 확정하지 않으며 '공식 클립'으로 통일"
+  ]
+}
