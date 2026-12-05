@@ -19,7 +19,10 @@ from sqlalchemy import and_, func, select
 
 from .auth import require_user
 from .clips import TEAM_CHANNELS, list_clips, refresh_team
-from .db import attendances, engine, game_winning_hits, games, stadiums, teams, users
+from .db import (
+    attendances, engine, game_player_stats, game_winning_hits, games, stadiums,
+    teams, users,
+)
 from .social import clamp_limit
 from .utils import game_result_for, winrate
 
@@ -252,4 +255,64 @@ def my_winning_hitters(uid: int = Depends(require_user)):
         "sample": any(a["sample"] for a in ranking),
         "note": ("결승타 기록이 있는 승리 경기만 집계합니다."
                  + ("" if covered == len(wins) else f" (승리 {len(wins)}경기 중 {covered}경기에 결승타 기록)")),
+    }
+
+
+# ---- 내 승리의 주역: 승리투수 / 세이브 / 홈런 / 안타 -----------------------------------
+
+_HERO_KINDS = {
+    "win": (game_player_stats.c.win_pitcher, "승리투수", "회"),
+    "save": (game_player_stats.c.save, "세이브", "회"),
+    "hr": (game_player_stats.c.home_runs, "홈런", "개"),
+    "hit": (game_player_stats.c.hits, "안타", "개"),
+}
+
+
+@router.get("/v1/stats/me/win-heroes")
+def my_win_heroes(kind: str = Query(default="win"), uid: int = Depends(require_user)):
+    """내가 간 날 응원팀이 이긴 경기에서 응원팀 선수의 승리투수·세이브·홈런·안타 합계 랭킹."""
+    if kind not in _HERO_KINDS:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "kind는 win|save|hr|hit")
+    col, label, unit = _HERO_KINDS[kind]
+    with engine().begin() as conn:
+        rows = _my_final_rows(conn, uid)
+        wins = {r["game_id"]: r for r in rows
+                if game_result_for(r["cheer_team"], r["home_team"], r["away_team"],
+                                   r["home_score"], r["away_score"], r["status"]) == "W"}
+        stats = []
+        if wins:
+            stats = conn.execute(
+                select(game_player_stats.c.game_id, game_player_stats.c.team_code,
+                       game_player_stats.c.player_name, game_player_stats.c.player_id,
+                       game_player_stats.c.source_type, col.label("value"))
+                .where(game_player_stats.c.game_id.in_(list(wins)))
+            ).mappings().all()
+    covered, agg = set(), {}
+    for s_ in stats:
+        w = wins[s_["game_id"]]
+        if s_["team_code"] != w["cheer_team"]:
+            continue
+        covered.add(s_["game_id"])
+        if not s_["value"]:
+            continue
+        key = s_["player_id"] or f"{s_['team_code']}:{s_['player_name']}"
+        a = agg.setdefault(key, {"player_name": s_["player_name"], "player_id": s_["player_id"],
+                                 "team_code": s_["team_code"], "total": 0, "games": [],
+                                 "sample": s_["source_type"] == "sample"})
+        a["total"] += int(s_["value"])
+        a["games"].append(w["game_date"])
+    items = sorted(agg.values(), key=lambda a: (-a["total"], -len(a["games"]), a["player_name"]))
+    prev, rank = None, 0
+    for i, a in enumerate(items):
+        if a["total"] != prev:
+            rank, prev = i + 1, a["total"]
+        a["rank"] = rank
+        a["games"] = sorted(set(a["games"]), reverse=True)
+        a["value"] = f"{a['total']}{unit}"
+    return {
+        "kind": kind, "label": label, "wins": len(wins), "covered_wins": len(covered),
+        "items": items, "sample": any(a["sample"] for a in items),
+        "note": (f"내가 간 날 응원팀이 이긴 경기의 {label} 기록이에요."
+                 + ("" if len(covered) == len(wins) else
+                    f" 승리 {len(wins)}경기 중 {len(covered)}경기에 선수 기록이 있어요.")),
     }

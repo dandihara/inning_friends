@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy import insert, update
 
 from app import clips as clips_mod
-from app.db import engine, game_winning_hits, games, users
+from app.db import engine, game_player_stats, game_winning_hits, games, users
 from app.insights_routes import compute_standings
 
 from .test_social import (
@@ -252,3 +252,35 @@ def test_friend_ranking_is_me_plus_following_visible_only():
     assert cnt["items"][0]["value"].endswith("경기")
     assert c.get("/v1/social/rankings/friends", params={"metric": "x"},
                  headers=_bearer(ta)).status_code == 422
+
+
+# ---- 내 승리의 주역 ---------------------------------------------------------------------
+
+def test_win_heroes_counts_only_my_wins_and_my_team():
+    _seed_minimal_world()
+    c = _mk_client()
+    uid, tok = _signup(c, "alice")
+    _mk_attendance(uid, G1, "private")  # KIA won
+    _mk_attendance(uid, G2, "private")  # KIA lost → never counted
+    with engine().begin() as conn:
+        for gid, team, name, h, hr, wp, sv in [
+            (G1, "KIA", "샘플투수A", 0, 0, 1, 0),
+            (G1, "KIA", "샘플마무리A", 0, 0, 0, 1),
+            (G1, "KIA", "샘플타자A", 3, 2, 0, 0),
+            (G1, "LG", "상대타자", 4, 1, 0, 0),      # opponent: excluded
+            (G2, "LG", "샘플투수B", 0, 0, 1, 0),     # my loss: excluded
+        ]:
+            conn.execute(insert(game_player_stats).values(
+                game_id=gid, team_code=team, player_name=name, hits=h, home_runs=hr,
+                win_pitcher=wp, save=sv, source_type="sample"))
+    h = _bearer(tok)
+    win = c.get("/v1/stats/me/win-heroes", params={"kind": "win"}, headers=h).json()
+    assert [(i["player_name"], i["value"]) for i in win["items"]] == [("샘플투수A", "1회")]
+    assert win["wins"] == 1 and win["covered_wins"] == 1
+    sv = c.get("/v1/stats/me/win-heroes", params={"kind": "save"}, headers=h).json()
+    assert [i["player_name"] for i in sv["items"]] == ["샘플마무리A"]
+    hr = c.get("/v1/stats/me/win-heroes", params={"kind": "hr"}, headers=h).json()
+    assert [(i["player_name"], i["value"]) for i in hr["items"]] == [("샘플타자A", "2개")]
+    hit = c.get("/v1/stats/me/win-heroes", params={"kind": "hit"}, headers=h).json()
+    assert hit["items"][0]["value"] == "3개" and hit["items"][0]["games"] == ["2026-06-01"]
+    assert c.get("/v1/stats/me/win-heroes", params={"kind": "wpa"}, headers=h).status_code == 422

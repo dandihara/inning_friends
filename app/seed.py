@@ -14,7 +14,8 @@ from datetime import datetime
 from sqlalchemy import delete, insert, select
 
 from .db import (
-    attendances, engine, game_winning_hits, games, init_db, meta_kv, stadiums,
+    attendances, engine, game_player_stats, game_winning_hits, games, init_db,
+    meta_kv, stadiums,
     teams, users,
 )
 
@@ -160,6 +161,26 @@ def seed_all(reset: bool = False) -> int:
                 player_name=f"샘플타자{'ABC'[i % 3]}",
                 player_id=None, source_type="sample", source_url=None,
             ))
+
+        # 데모 경기 전용 선수 기록(승리투수/세이브/홈런/안타). 가명만 사용.
+        have_stats = {r[0] for r in conn.execute(select(game_player_stats.c.game_id)).all()}
+        for i, (gd, home, away, hs, as_, sid, dh, status, _m) in enumerate(SEEDED_GAMES + EXTRA_GAMES):
+            gid = _game_id(gd, home, away, dh)
+            if gid in have_stats or status != "final" or hs is None or as_ is None or hs == as_:
+                continue
+            winner = home if hs > as_ else away
+            margin = abs(hs - as_)
+            lines = [
+                (f"샘플투수{'ABC'[i % 3]}", 0, 0, 1, 0),
+                (f"샘플타자{'ABC'[i % 3]}", 2, 1 if i % 2 == 0 else 0, 0, 0),
+                (f"샘플타자{'ABC'[(i + 1) % 3]}", 1 + i % 2, 1 if i % 3 == 0 else 0, 0, 0),
+            ]
+            if margin <= 3:
+                lines.append((f"샘플마무리{'AB'[i % 2]}", 0, 0, 0, 1))
+            for name, h, hr, wp, sv in lines:
+                conn.execute(insert(game_player_stats).values(
+                    game_id=gid, team_code=winner, player_name=name, player_id=None,
+                    hits=h, home_runs=hr, win_pitcher=wp, save=sv, source_type="sample"))
 
         # attendance seeding: sentinel으로 첫 1회만. 사용자 삭제는 보존한다.
         sentinel = _get_meta(conn, "inningmate_seed_version")

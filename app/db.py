@@ -236,6 +236,24 @@ team_clips = Table(
 Index("ix_team_clips_team_pub", team_clips.c.team_code, team_clips.c.published_at)
 Index("ix_team_clips_pub", team_clips.c.published_at)
 
+# Per-game player lines used by "내 승리의 주역" (승리투수/세이브/홈런/안타).
+# Filled from reviewed box-score data; sample rows exist only for demo games.
+game_player_stats = Table(
+    "game_player_stats", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("game_id", String(48), nullable=False),
+    Column("team_code", String(8), nullable=False),
+    Column("player_name", String(32), nullable=False),
+    Column("player_id", String(16), nullable=True),
+    Column("hits", Integer, nullable=False, default=0),
+    Column("home_runs", Integer, nullable=False, default=0),
+    Column("win_pitcher", Integer, nullable=False, default=0),
+    Column("save", Integer, nullable=False, default=0),
+    Column("source_type", String(16), nullable=False, default="sample"),
+    UniqueConstraint("game_id", "team_code", "player_name", name="uq_game_player"),
+)
+Index("ix_game_player_stats_game", game_player_stats.c.game_id)
+
 # One row per game: the player credited with the game-winning RBI (결승타)
 # for the winning team. Filled by scripts/import_winning_hits.py from a
 # reviewed CSV; sample rows exist only for is_sample demo games.

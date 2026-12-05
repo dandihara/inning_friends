@@ -10,6 +10,7 @@
 | `GET /v1/standings?season=2026` | 정규시즌 종료 경기로 계산. `kbo_official` 적재분이 있으면 그것만, 없으면 샘플(`sample:true`). 승률=승/(승+패). |
 | `GET /v1/stats/me/splits` | 상대 구단별·구장별 직관/승/패/무/승률 (종료 경기). |
 | `GET /v1/stats/me/winning-hitters` | 내가 간 날 응원팀이 이긴 경기의 결승타 선수 랭킹 + 커버리지(`covered_wins/wins`). |
+| `GET /v1/stats/me/win-heroes?kind=win\|save\|hr\|hit` | 선수탐색 '내 승리의 주역': 내가 간 날 응원팀이 이긴 경기의 응원팀 선수 승리투수·세이브·홈런·안타 합계 랭킹 + 커버리지. (기존 '간이 활약' 대체) |
 | `GET /v1/social/records/search` | `docs/social-mvp-contract.md` 참조. |
 | `GET /v1/social/following/stats` | 팔로우한 친구 승률(보이는 기록만). |
 | `GET /v1/social/rankings/friends?metric=winrate\|count\|stadiums` | 친구 랭킹: 나 + 내가 팔로우한 사람, 보이는 기록만. 샘플 없음. |
@@ -35,12 +36,13 @@
 
 ## 데이터 한계 (중요)
 
+- **승리투수·세이브·홈런·안타(경기별)**: `game_player_stats` 테이블과 랭킹만 준비. 데모 경기에만 가명 샘플(`샘플투수/샘플타자/샘플마무리`). 실제 값은 결승타와 같이 박스스코어 적재 필요.
 - **결승타**: 지금까지 수집한 어떤 자료에도 경기별 결승타 필드가 없다. `game_winning_hits` 테이블과 랭킹 로직만 준비됐고, 데모 샘플 경기에만 가명(`샘플타자A/B/C`) 행이 있다. 실제 값은 박스스코어 기반 수집·검수 후 적재 필요(Codex 담당, KBO 약관/robots 검토 선행).
 - **순위**: 이 Mac에는 KBO 공식 스냅샷/DB가 없어 샘플 순위가 표시된다. 기존 연간 스냅샷을 `app/importers/kbo_games.py`로 적재하면 자동으로 공식 순위로 바뀐다.
 
 ## 검증
 
-- `.venv/bin/python -m pytest tests -o addopts=""` → 242 passed (공개범위 변경 후), 이전 241 passed, 30 skipped (skip은 로컬 KBO 캡처 부재, 설계대로). 신규: `tests/test_record_search.py` 11, `tests/test_first_release.py` 11.
+- `.venv/bin/python -m pytest tests -o addopts=""` → 244 passed (공개범위·주역 변경 후), 이전 241 passed, 30 skipped (skip은 로컬 KBO 캡처 부재, 설계대로). 신규: `tests/test_record_search.py` 11, `tests/test_first_release.py` 11.
 - 브라우저(격리 DB `tmp/qa-first-release.sqlite3`, DEMO_MODE, 포트 8766): 홈 실데이터 KIA 쇼츠 8장 → 스크롤 시 15장, 전체 모드에서 롯데/삼성/SSG/LG 혼합 최신순, 순위표, 마이 상대·구장 집계와 결승타 랭킹, 친구 검색→팔로우→승률(0승1패) 즉시 반영, 기록 저장 201.
 
 ## 남은 일

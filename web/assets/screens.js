@@ -57,6 +57,7 @@ export const state = {
   standings: null,          // /v1/standings
   splits: null,             // /v1/stats/me/splits
   winningHitters: null,     // /v1/stats/me/winning-hitters
+  heroes: { kind: "win", data: null },  // /v1/stats/me/win-heroes
   followingStats: { items: null, loading: false, error: null },
   myProfile: null,          // /v1/me (hydrated)
   // SNS. 실제 /v1/social 응답만 들어간다. 샘플 폴백은 두지 않는다.
@@ -859,31 +860,35 @@ function renderRankPreviewPane() {
 
 // ---------------------------------------------------------------- 04 discovery
 export function screen_discovery() {
-  const chips = ["전체","광주","잠실","인천","수원","고척"].map((s,i) =>
-    `<button class="chip ${i===0?"on":""}" data-action="disc-chip" data-value="${s}">${escapeHTML(s)}</button>`).join("");
-  const top = players.slice(0, 4).map(p => `
+  const H = state.heroes;
+  const kinds = [["win","승리투수"],["save","세이브"],["hr","홈런"],["hit","안타"]];
+  const seg = kinds.map(([k, label]) =>
+    `<button class="${H.kind===k?"active":""}" data-action="hero-kind" data-value="${k}" aria-pressed="${H.kind===k}">${label}</button>`).join("");
+  const d = H.data;
+  let list;
+  if (!d) list = stateBlock({ ic: "trend", title: "불러오는 중", compact: true });
+  else if (!d.items.length) list = stateBlock({ ic: "trend",
+    title: d.wins ? `이긴 경기의 ${escapeHTML(d.label)} 기록이 아직 없어요` : "아직 직관 승리가 없어요",
+    desc: d.wins ? "공식 기록이 적재되면 채워져요." : "응원팀이 이긴 날을 기록하면 주역이 나와요.", compact: true });
+  else list = d.items.map(i => `
     <div class="list-row">
-      <div class="jersey" style="background:${teamColor[p.team] || "#153E35"}">${p.num}</div>
+      <span class="rank-no ${i.rank === 1 ? "" : i.rank === 2 ? "r2" : i.rank === 3 ? "r3" : "rn"}">${i.rank}</span>
       <div class="main">
-        <div class="name">${escapeHTML(p.name)} <span class="pill-k">${escapeHTML(p.team)}</span></div>
-        <div class="caption" style="margin-top:2px">${escapeHTML(p.role)} · 내가 본 ${p.seen}경기</div>
+        <div class="name">${escapeHTML(i.player_name)} <span class="pill-k">${escapeHTML(i.team_code)}</span></div>
+        <div class="caption" style="margin-top:2px">${i.games.slice(0, 3).map(escapeHTML).join(" · ")}${i.games.length > 3 ? ` 외 ${i.games.length - 3}경기` : ""}</div>
       </div>
-      <button class="chip icon-chip" data-nav="player-detail" aria-label="${escapeHTML(p.name)} 상세 보기"><span>상세</span>${icon.chevron}</button>
+      <div style="font-weight:900;color:var(--forest);flex:none">${escapeHTML(i.value)}</div>
     </div>`).join("");
   return `${statusbar()}${appbar()}
   <div class="content">
     <h1 class="page-title">선수탐색</h1>
-    <div class="caption page-sub"><span>내가 본 경기 기준</span><span class="badge-preview">2차 미리보기</span><span class="badge-sample">샘플</span></div>
+    <div class="caption page-sub"><span>내가 간 날 응원팀이 이긴 경기 기준</span>${d && d.sample ? '<span class="badge-sample">샘플</span>' : ""}</div>
 
     ${sectionHead("trend", "내 승리의 주역")}
-    <div class="segments" id="seg-disc" style="margin-bottom:12px">
-      <button class="active" data-seg="hr">홈런</button>
-      <button data-seg="active">간이 활약</button>
-    </div>
+    <div class="segments" id="seg-disc" style="margin-bottom:12px">${seg}</div>
 
-    <div class="chips" style="margin-bottom:12px">${chips}</div>
-
-    <div class="ticket flush-table">${top}</div>
+    <div class="ticket flush-table">${list}</div>
+    ${d ? `<div class="caption" style="margin-top:6px">${escapeHTML(d.note)}</div>` : ""}
 
     ${sectionHead("disc", "유사 선수 추천", '<span class="badge-preview">3차 미리보기</span>')}
     <div class="ticket">
@@ -897,8 +902,7 @@ export function screen_discovery() {
     </div>
 
     <div class="note" style="margin-top:16px">
-      활약 수치는 가상의 간이 지표이고 <b>WPA가 아니에요</b>.
-      선수 얼굴과 실제 유니폼은 쓰지 않고, 등번호와 가상 이름으로만 구분해요.
+      공식 박스스코어가 적재되기 전에는 데모 경기의 가명 선수(샘플)만 보여요.
     </div>
   </div>
   ${tabbar("discovery")}${homeIndicator()}`;

@@ -37,6 +37,7 @@ function resetPrivateClientState() {
   state.clips = { mode: "mine", team: null, items: null, next_cursor: null, loading: false, error: null };
   state.standings = null;
   state.crewList = null;
+  state.heroes = { kind: "win", data: null };
   state.rankingData = null;
   state.rankingFilters = { scope: "friends", metric: "winrate", verified_only: false, crew_id: null };
   state.splits = null;
@@ -454,6 +455,11 @@ async function hydrateFor(screenId, capture) {
       if (sp) state.splits = sp;
       if (wh) state.winningHitters = wh;
     }
+    if (screenId === "discovery") {
+      const r = await authFetch(`${BASE}/v1/stats/me/win-heroes?kind=${encodeURIComponent(state.heroes.kind)}`);
+      if (snapEpoch !== clientIdentityEpoch) return;
+      state.heroes.data = r.ok ? await r.json() : { items: [], wins: 0, label: "", note: "불러오지 못했어요." };
+    }
     if (screenId === "record") {
       const r = await authFetch(`${BASE}/v1/games?date=${state.recordForm.date}`);
       if (snapEpoch !== clientIdentityEpoch) return;
@@ -666,6 +672,8 @@ function wire(root) {
       state.rankingFilters.scope = value; state.rankingData = null; render();
     } else if (action === "rank-metric") {
       state.rankingFilters.metric = value; state.rankingData = null; render();
+    } else if (action === "hero-kind") {
+      if (value && value !== state.heroes.kind) { state.heroes = { kind: value, data: null }; render(); }
     } else if (action === "rank-crew") {
       state.rankingFilters.crew_id = Number(value); state.rankingData = null; render();
     }
