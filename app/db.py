@@ -218,6 +218,38 @@ Index("ix_reports_reporter", reports.c.reporter_id)
 Index("ix_reports_target", reports.c.target_type, reports.c.target_id)
 
 
+# ---- 1차 배포: 공식 채널 쇼츠 캐시 / 결승타 -------------------------------------
+# Additive tables, created idempotently by init_db().
+
+# Public Shorts-playlist RSS entries of each club's official YouTube channel.
+# Only metadata + external link; no video/image bytes are stored.
+team_clips = Table(
+    "team_clips", metadata,
+    Column("video_id", String(16), primary_key=True),
+    Column("team_code", String(8), nullable=False),
+    Column("title", String(255), nullable=False),
+    Column("published_at", DateTime, nullable=False),
+    Column("thumbnail_url", String(255), nullable=True),
+    Column("channel_id", String(32), nullable=False),
+    Column("fetched_at", DateTime, nullable=False),
+)
+Index("ix_team_clips_team_pub", team_clips.c.team_code, team_clips.c.published_at)
+Index("ix_team_clips_pub", team_clips.c.published_at)
+
+# One row per game: the player credited with the game-winning RBI (결승타)
+# for the winning team. Filled by scripts/import_winning_hits.py from a
+# reviewed CSV; sample rows exist only for is_sample demo games.
+game_winning_hits = Table(
+    "game_winning_hits", metadata,
+    Column("game_id", String(48), primary_key=True),
+    Column("team_code", String(8), nullable=False),
+    Column("player_name", String(32), nullable=False),
+    Column("player_id", String(16), nullable=True),
+    Column("source_type", String(16), nullable=False, default="sample"),
+    Column("source_url", String(255), nullable=True),
+)
+
+
 _engine: Engine | None = None
 _engine_path: str | None = None
 

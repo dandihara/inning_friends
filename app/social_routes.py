@@ -9,7 +9,7 @@ Visibility, cursor validation and search escaping live in app.social.
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -404,6 +404,241 @@ def attendance_detail(attendance_id: int, uid: int = Depends(require_user)):
     if not row:
         raise HTTPException(status.HTTP_404_NOT_FOUND, NOT_FOUND)
     return project_feed_item(row, uid, int(row["author_id"]))
+
+
+# ---- following winrate ---------------------------------------------------------
+
+FOLLOWING_STATS_MAX = 200
+
+
+@router.get("/following/stats")
+def following_stats(uid: int = Depends(require_user)):
+    """직관 승률 of people I follow, computed ONLY from records I may see.
+
+    A friend's private records (or friends-only records when we are not mutual)
+    never contribute, so the number cannot leak hidden attendance.
+    """
+    from .utils import game_result_for, winrate
+
+    with engine().begin() as conn:
+        people = conn.execute(
+            select(users.c.id, users.c.nickname, users.c.team_code, users.c.privacy)
+            .where(and_(
+                follows_exists(literal(uid), users.c.id),
+                users.c.id != uid,
+                user_visibility_where(uid),
+            ))
+            .order_by(users.c.id.asc())
+            .limit(FOLLOWING_STATS_MAX)
+        ).mappings().all()
+        ids = [int(p["id"]) for p in people]
+        rows = []
+        if ids:
+            rows = conn.execute(
+                select(attendances.c.user_id, attendances.c.cheer_team,
+                       games.c.home_team, games.c.away_team, games.c.home_score,
+                       games.c.away_score, games.c.status)
+                .select_from(
+                    attendances
+                    .join(users, users.c.id == attendances.c.user_id)
+                    .join(games, games.c.id == attendances.c.game_id))
+                .where(and_(
+                    attendances.c.user_id.in_(ids),
+                    games.c.status == "final",
+                    record_visibility_where(uid),
+                ))
+            ).all()
+        agg = {i: {"w": 0, "l": 0, "d": 0, "v": 0} for i in ids}
+        for author, cheer, home, away, hs, as_, stt in rows:
+            a = agg[int(author)]
+            a["v"] += 1
+            r = game_result_for(cheer, home, away, hs, as_, stt)
+            if r == "W": a["w"] += 1
+            elif r == "L": a["l"] += 1
+            elif r == "D": a["d"] += 1
+        items = []
+        for p in people:
+            a = agg[int(p["id"])]
+            pct, n = winrate(a["w"], a["l"])
+            items.append({
+                **project_user_minimal(p, compute_relation(conn, uid, int(p["id"]))),
+                "visible_games": a["v"], "wins": a["w"], "losses": a["l"],
+                "draws": a["d"], "winrate_pct": pct, "winrate_n": n,
+                "winrate": (a["w"] / n) if n else None,
+            })
+    items.sort(key=lambda i: (i["winrate"] is None, -(i["winrate"] or 0),
+                              -i["winrate_n"], i["id"]))
+    return {"items": items,
+            "note": "내가 볼 수 있는 공개범위의 종료 경기 기록만으로 계산합니다."}
+
+
+# ---- record search -----------------------------------------------------------
+
+_SEARCH_SCOPES = {"me", "friends", "following", "all"}
+_SEARCH_RESULTS = {"W", "L", "D"}
+_CODE_MAX = 16
+_GAME_ID_MAX = 48
+
+
+def _valid_iso_date(raw: Optional[str], field: str) -> Optional[str]:
+    if raw is None or raw == "":
+        return None
+    try:
+        return date.fromisoformat(raw).isoformat()
+    except ValueError:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            f"{field}는 YYYY-MM-DD 형식이어야 합니다.")
+
+
+def _valid_code(raw: Optional[str], field: str, max_len: int = _CODE_MAX) -> Optional[str]:
+    if raw is None:
+        return None
+    raw = raw.strip()
+    if raw == "":
+        return None
+    if len(raw) > max_len:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            f"{field} 값이 너무 깁니다.")
+    return raw
+
+
+def _result_where(result: str):
+    """SQL mirror of utils.game_result_for for the cheer team."""
+    hs, as_ = games.c.home_score, games.c.away_score
+    cheer = attendances.c.cheer_team
+    decided = and_(
+        games.c.status == "final",
+        hs.isnot(None), as_.isnot(None),
+        or_(cheer == games.c.home_team, cheer == games.c.away_team),
+    )
+    if result == "D":
+        return and_(decided, hs == as_)
+    cheer_home = cheer == games.c.home_team
+    cheer_away = cheer == games.c.away_team
+    win = or_(and_(cheer_home, hs > as_), and_(cheer_away, as_ > hs))
+    lose = or_(and_(cheer_home, hs < as_), and_(cheer_away, as_ < hs))
+    return and_(decided, win if result == "W" else lose)
+
+
+@router.get("/records/search")
+def search_records(
+    scope: str = Query(default="all"),
+    author_id: Optional[int] = Query(default=None),
+    team: Optional[str] = Query(default=None),
+    cheer_team: Optional[str] = Query(default=None),
+    stadium_id: Optional[str] = Query(default=None),
+    game_id: Optional[str] = Query(default=None),
+    date_from: Optional[str] = Query(default=None),
+    date_to: Optional[str] = Query(default=None),
+    result: Optional[str] = Query(default=None),
+    q: Optional[str] = Query(default=None),
+    limit: int = Query(default=DEFAULT_LIMIT),
+    cursor: Optional[str] = Query(default=None),
+    uid: int = Depends(require_user),
+):
+    """Search my records and other people's records I am allowed to see.
+
+    The single visibility policy (record_visibility_where) is applied in SQL
+    before LIMIT, so filters can only narrow what the feed already exposes.
+    """
+    if scope not in _SEARCH_SCOPES:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            "scope는 me|friends|following|all")
+    team = _valid_code(team, "team")
+    cheer_team = _valid_code(cheer_team, "cheer_team")
+    stadium_id = _valid_code(stadium_id, "stadium_id")
+    game_id = _valid_code(game_id, "game_id", _GAME_ID_MAX)
+    d_from = _valid_iso_date(date_from, "date_from")
+    d_to = _valid_iso_date(date_to, "date_to")
+    if d_from and d_to and d_from > d_to:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            "date_from이 date_to보다 늦습니다.")
+    if result is not None and result != "":
+        result = result.upper()
+        if result not in _SEARCH_RESULTS:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                                "result는 W|L|D")
+    else:
+        result = None
+    if q is not None:
+        q = q.strip()
+        if q == "":
+            q = None
+        elif len(q) < MIN_SEARCH_Q:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                                f"검색어는 최소 {MIN_SEARCH_Q}자 이상입니다.")
+        elif len(q) > MAX_SEARCH_Q:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                                "검색어가 너무 깁니다.")
+    limit = clamp_limit(limit)
+    decoded = decode_feed_cursor(cursor) if cursor else None
+    if cursor and decoded is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            "cursor가 올바르지 않습니다.")
+
+    author = users.c.id
+    is_self = author == uid
+    if scope == "me":
+        scope_where = is_self
+    elif scope == "friends":
+        scope_where = or_(is_self, mutual_follow(uid, author))
+    elif scope == "following":
+        scope_where = or_(is_self, follows_exists(literal(uid), author))
+    else:
+        scope_where = literal(True)
+
+    where = [scope_where, record_visibility_where(uid)]
+    if team:
+        where.append(or_(games.c.home_team == team, games.c.away_team == team))
+    if cheer_team:
+        where.append(attendances.c.cheer_team == cheer_team)
+    if stadium_id:
+        where.append(games.c.stadium_id == stadium_id)
+    if game_id:
+        where.append(games.c.id == game_id)
+    if d_from:
+        where.append(games.c.game_date >= d_from)
+    if d_to:
+        where.append(games.c.game_date <= d_to)
+    if result:
+        where.append(_result_where(result))
+    if q:
+        where.append(attendances.c.memo.like(f"%{escape_like(q)}%", escape="\\"))
+    if decoded is not None:
+        cur_iso, cur_id = decoded
+        try:
+            cur_dt = datetime.fromisoformat(cur_iso)
+        except ValueError:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                                "cursor가 올바르지 않습니다.")
+        where.append(or_(
+            attendances.c.created_at < cur_dt,
+            and_(attendances.c.created_at == cur_dt,
+                 attendances.c.id < cur_id),
+        ))
+
+    with engine().begin() as conn:
+        if author_id is not None:
+            if author_id < 1:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, NOT_FOUND)
+            # Hidden/blocked/private authors → 404, never an empty-list oracle.
+            _visible_user_or_404(conn, uid, author_id)
+            where.append(attendances.c.user_id == author_id)
+        stmt = (
+            _feed_base_select()
+            .where(and_(*where))
+            .order_by(attendances.c.created_at.desc(), attendances.c.id.desc())
+            .limit(limit + 1)
+        )
+        rows = conn.execute(stmt).mappings().all()
+    next_cursor = None
+    if len(rows) > limit:
+        rows = list(rows[:limit])
+        last = rows[-1]
+        next_cursor = encode_feed_cursor(
+            last["att_created_at"].isoformat(), int(last["att_id"]))
+    items = [project_feed_item(r, uid, int(r["author_id"])) for r in rows]
+    return {"items": items, "next_cursor": next_cursor}
 
 
 # ---- blocks ---------------------------------------------------------------

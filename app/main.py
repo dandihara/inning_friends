@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from .auth import demo_mode_enabled, issue_token, require_demo_mode, require_user
 from .auth_routes import router as auth_router
 from .social_routes import router as social_router
+from .insights_routes import router as insights_router
 from .crew_routes import router as crew_router
 from .db import attendances, engine, games, init_db, stadiums, teams, users
 from .schemas import AttendanceIn, AttendancePatch, SignupIn, TokenOut
@@ -29,6 +30,7 @@ WEB_DIR = ROOT / "web"
 app = FastAPI(title="가칭 이닝메이트 / INNINGMATE")
 app.include_router(auth_router)
 app.include_router(social_router)
+app.include_router(insights_router)
 # Preserve the separately prepared crew backend, but keep this friends-SNS
 # milestone's deployed API surface limited until crew UI/review is complete.
 if os.environ.get("FEATURE_CREWS", "false").lower() in {"1", "true", "yes"}:

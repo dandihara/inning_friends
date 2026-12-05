@@ -67,3 +67,12 @@ build/
 
 # Claude Code settings local overrides
 .claude/settings.local.json
+
+# Android 테스트 빌드 산출물: APK/AAB는 로컬에서만 관리 (저장소 커밋 금지)
+*.apk
+*.aab
+*.apks
+dist-apk/
+android/app/build/
+android/.gradle/
+android/local.properties

@@ -41,3 +41,8 @@ FeedItem:
 클럽하우스 피드/친구 패널을 실제 API로 연결한다. 샘플은 capture=1 디자인 전용에만 유지한다. 빈 피드·로딩·오류·페이지 더 보기, 팔로우/친구 상태·언팔로우, 차단/해제·신고를 제공한다. 공개범위 설명을 사용자 말로 표시한다. 실시간 푸시로 꾸미지 않고 명시적 새로고침으로 반영한다. 크루/랭킹의 남은 샘플 상태를 실제 SNS로 오인시키지 않는다.
 
 기존 DB 사용자1/기록12/경기825와 Google 로그인·사진 비공개 기본값을 보존한다. 테스트는 격리 DB에서 3명 이상의 관계·공개/친구/비공개·양방향 차단·커서·CSRF를 교차 검증한다. 실제 DOM으로 사용자 검색→팔로우→맞팔→피드→차단을 검증한다.
+
+## 1차 배포 추가 API (2026-12-06)
+
+- GET /v1/social/records/search?scope=me|friends|following|all&author_id=&team=&cheer_team=&stadium_id=&game_id=&date_from=&date_to=&result=W|L|D&q=&limit=&cursor=: 내 기록 + 내가 볼 수 있는 남의 기록 검색. 단일 공개범위 정책을 SQL 단계에서 먼저 적용하므로 필터는 결과를 좁히기만 한다. 숨김/차단/비공개 author_id는 404. FeedItem List.
+- GET /v1/social/following/stats: 내가 팔로우한 사람의 직관 승률. 내가 볼 수 있는 기록만으로 계산(비공개·맞팔 아닌 friends 기록 제외). User + {visible_games,wins,losses,draws,winrate_pct,winrate_n}.

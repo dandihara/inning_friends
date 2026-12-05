@@ -11,6 +11,8 @@ from pathlib import Path
 _TMP = Path(tempfile.mkdtemp(prefix="inningmate-test-"))
 os.environ["INNINGMATE_DB"] = str(_TMP / "test.sqlite3")
 os.environ["DEMO_MODE"] = "true"
+# 테스트는 YouTube RSS 네트워크 요청을 절대 보내지 않는다.
+os.environ["CLIPS_FETCH_ENABLED"] = "false"
 # fixed clock to make age tests deterministic
 os.environ.setdefault("INNINGMATE_FIXED_CLOCK", "2026-11-25")
 

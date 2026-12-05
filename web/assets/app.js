@@ -34,6 +34,11 @@ function resetPrivateClientState() {
     seat: "", seat_private: true, memo: "",
     privacy: "friends", editing_id: null,
   };
+  state.clips = { mode: "mine", team: null, items: null, next_cursor: null, loading: false, error: null };
+  state.standings = null;
+  state.splits = null;
+  state.winningHitters = null;
+  state.followingStats = { items: null, loading: false, error: null };
   state.social = {
     subtab: "feed",
     feedScope: "friends",
@@ -429,6 +434,22 @@ async function hydrateFor(screenId, capture) {
         state.signupUser = { nickname: me.nickname, team_name: me.team_code };
       }
     }
+    if (screenId === "home") {
+      const tasks = [authFetch(`${BASE}/v1/standings`).then(r => r.ok ? r.json() : null)];
+      if (state.clips.items === null) tasks.push(loadClips({ reset: true }));
+      const [st] = await Promise.all(tasks);
+      if (snapEpoch !== clientIdentityEpoch) return;
+      if (st) state.standings = st;
+    }
+    if (screenId === "my") {
+      const [sp, wh] = await Promise.all([
+        authFetch(`${BASE}/v1/stats/me/splits`).then(r => r.ok ? r.json() : null),
+        authFetch(`${BASE}/v1/stats/me/winning-hitters`).then(r => r.ok ? r.json() : null),
+      ]);
+      if (snapEpoch !== clientIdentityEpoch) return;
+      if (sp) state.splits = sp;
+      if (wh) state.winningHitters = wh;
+    }
     if (screenId === "record") {
       const r = await authFetch(`${BASE}/v1/games?date=${state.recordForm.date}`);
       if (snapEpoch !== clientIdentityEpoch) return;
@@ -458,6 +479,7 @@ async function hydrateFor(screenId, capture) {
         const tasks = [];
         if (state.social.connections.items === null) tasks.push(loadConnections({ reset: true }));
         if (state.social.blocks.items === null) tasks.push(loadBlocks());
+        if (state.followingStats.items === null) tasks.push(loadFollowingStats());
         await Promise.all(tasks);
       }
     }
@@ -512,6 +534,7 @@ async function render() {
   root.innerHTML = `<div class="screen" data-screen="${screen}">${def.fn()}</div>`;
   document.title = `${def.title} · 가칭 이닝메이트`;
   wire(root);
+  if (!capture) wireHome(root);
   // My 화면: 선택된 privacy 반영
   const privacySel = root.querySelector("#my-privacy");
   if (privacySel && state.signupUser) {
@@ -555,6 +578,9 @@ function wire(root) {
       } else if (sub === "friend") {
         if (state.social.connections.items === null && !state.social.connections.loading) {
           loadConnections({ reset: true }).then(rerenderClubhousePanes);
+        }
+        if (state.followingStats.items === null && !state.followingStats.loading) {
+          loadFollowingStats().then(rerenderClubhousePanes);
         }
         if (state.social.blocks.items === null && !state.social.blocks.loading) {
           loadBlocks().then(rerenderClubhousePanes);
@@ -962,6 +988,84 @@ async function loadBlocks() {
   }
 }
 
+async function loadFollowingStats() {
+  const f = state.followingStats;
+  if (f.loading) return;
+  const snapEpoch = clientIdentityEpoch;
+  f.loading = true; f.error = null;
+  try {
+    const body = await socialFetch(`/v1/social/following/stats`);
+    if (snapEpoch !== clientIdentityEpoch) return;
+    f.items = Array.isArray(body && body.items) ? body.items : [];
+  } catch (e) {
+    if (snapEpoch !== clientIdentityEpoch) return;
+    f.error = String(e.message || e).slice(0, 160);
+  } finally {
+    if (snapEpoch === clientIdentityEpoch) f.loading = false;
+  }
+}
+
+function refreshFollowingStats() {
+  loadFollowingStats().then(rerenderClubhousePanes);
+}
+
+// ---------- 홈 쇼츠 카드 피드 (무한 스크롤) ----------
+async function loadClips({ reset = false } = {}) {
+  const c = state.clips;
+  if (c.loading) return;
+  if (!reset && !c.next_cursor) return;
+  const snapEpoch = clientIdentityEpoch;
+  c.loading = true; c.error = null;
+  try {
+    const params = new URLSearchParams({ limit: "8" });
+    if (c.mode === "all") params.set("team", "ALL");
+    if (!reset && c.next_cursor) params.set("cursor", c.next_cursor);
+    const r = await authFetch(`${BASE}/v1/clips?${params}`);
+    const body = await r.json().catch(() => null);
+    if (snapEpoch !== clientIdentityEpoch) return;
+    if (!r.ok) throw new Error((body && body.detail) || `HTTP ${r.status}`);
+    const items = Array.isArray(body && body.items) ? body.items : [];
+    c.items = reset ? items : (c.items || []).concat(items);
+    c.next_cursor = body.next_cursor || null;
+    c.team = body.team || null;
+    if (body.mode === "all" && c.mode === "mine" && !body.team) c.team = null;
+  } catch (e) {
+    if (snapEpoch !== clientIdentityEpoch) return;
+    c.error = String(e.message || e).slice(0, 160);
+  } finally {
+    if (snapEpoch === clientIdentityEpoch) c.loading = false;
+  }
+}
+
+function rerenderClips() {
+  const host = document.getElementById("home-clips");
+  if (!host) return;
+  import("./screens.js").then(mod => { host.innerHTML = mod.renderClipsHtml(); });
+}
+
+function wireHome(root) {
+  const content = root.querySelector('.screen[data-screen="home"] .content');
+  if (!content) return;
+  content.addEventListener("scroll", () => {
+    const c = state.clips;
+    if (c.loading || !c.next_cursor) return;
+    if (content.scrollTop + content.clientHeight >= content.scrollHeight - 400) {
+      const p = loadClips({ reset: false });
+      rerenderClips();
+      p.then(rerenderClips);
+    }
+  }, { passive: true });
+  root.querySelectorAll('[data-action="clips-mode"]').forEach(btn => {
+    btn.addEventListener("click", () => {
+      const mode = btn.dataset.value;
+      if (!mode || mode === state.clips.mode || state.clips.loading) return;
+      state.clips = { mode, team: null, items: null, next_cursor: null, loading: false, error: null };
+      loadClips({ reset: true }).then(render);
+      render();
+    });
+  });
+}
+
 async function runSearch(q) {
   const s = state.social.search;
   s.q = q;
@@ -1014,6 +1118,7 @@ async function doFollow(userId) {
   try {
     const u = await socialFetch(`/v1/social/follows/${userId}`, { method: "PUT" });
     if (u && u.id) updateUserRelation(u.id, u.relation || { following: true });
+    refreshFollowingStats();
     // 친구 피드 캐시 무효화 (관계 변화 반영).
     state.social.feed = { items: null, next_cursor: null, loading: false, error: null };
     state.social.connections = { ...state.social.connections, items: null, next_cursor: null };
@@ -1033,6 +1138,7 @@ async function doUnfollow(userId) {
   try {
     await socialFetch(`/v1/social/follows/${userId}`, { method: "DELETE" });
     updateUserRelation(userId, { following: false, is_friend: false });
+    refreshFollowingStats();
     state.social.feed = { items: null, next_cursor: null, loading: false, error: null };
     state.social.connections = { ...state.social.connections, items: null, next_cursor: null };
   } catch (_) { /* noop */ }
@@ -1050,6 +1156,7 @@ async function doBlock(userId, label) {
   try {
     await socialFetch(`/v1/social/blocks/${userId}`, { method: "PUT" });
     purgeAuthor(userId);
+    refreshFollowingStats();
     // 차단 → 양방향 팔로우 끊김. 연결/차단 목록 다시 로드.
     state.social.connections = { ...state.social.connections, items: null, next_cursor: null };
     state.social.blocks = { items: null, loading: false, error: null };
@@ -1143,6 +1250,8 @@ function rerenderClubhousePanes() {
       if (listEl) listEl.innerHTML = mod.renderSearchListHtml();
       if (connEl) connEl.innerHTML = mod.renderConnListHtml();
       if (blocksEl) blocksEl.innerHTML = mod.renderBlocksListHtml();
+      const fsEl = friendPane.querySelector("#sns-following-stats");
+      if (fsEl) fsEl.innerHTML = mod.renderFollowingStatsHtml();
       // 서브 세그 하이라이트
       const connSeg = friendPane.querySelector("#seg-conn");
       if (connSeg) connSeg.querySelectorAll("button[data-action='social-conn-kind']").forEach(b => {

@@ -13,7 +13,10 @@ from __future__ import annotations
 from datetime import datetime
 from sqlalchemy import delete, insert, select
 
-from .db import attendances, engine, games, init_db, meta_kv, stadiums, teams, users
+from .db import (
+    attendances, engine, game_winning_hits, games, init_db, meta_kv, stadiums,
+    teams, users,
+)
 
 
 SEED_VERSION = "2026-11-25.v3"
@@ -143,6 +146,19 @@ def seed_all(reset: bool = False) -> int:
                 game_type="regular",
                 source_type="sample", is_sample=1,
                 original_date_inferred=0,
+            ))
+
+        # 데모 경기 전용 결승타. 실존 선수로 오인되지 않도록 '샘플타자' 가명만 쓴다.
+        existing_h = {r[0] for r in conn.execute(select(game_winning_hits.c.game_id)).all()}
+        for i, (gd, home, away, hs, as_, sid, dh, status, _m) in enumerate(SEEDED_GAMES + EXTRA_GAMES):
+            gid = _game_id(gd, home, away, dh)
+            if gid in existing_h or status != "final" or hs is None or as_ is None or hs == as_:
+                continue
+            winner = home if hs > as_ else away
+            conn.execute(insert(game_winning_hits).values(
+                game_id=gid, team_code=winner,
+                player_name=f"샘플타자{'ABC'[i % 3]}",
+                player_id=None, source_type="sample", source_url=None,
             ))
 
         # attendance seeding: sentinel으로 첫 1회만. 사용자 삭제는 보존한다.
