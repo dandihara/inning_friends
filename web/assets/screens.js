@@ -9,6 +9,19 @@ import {
 
 const BRAND_IMG = "/assets/brand-illustration.png";
 
+// 10개 구단 응원 캐릭터(가칭, 공식 마스코트와 무관). design/characters/README.md
+const CHARACTER_SLUG = { KIA: "KIA", LG: "LG", "두산": "DOOSAN", SSG: "SSG", NC: "NC",
+  "롯데": "LOTTE", "삼성": "SAMSUNG", KT: "KT", "한화": "HANWHA", "키움": "KIWOOM" };
+const CHARACTER_NAME = { KIA: "범찬", LG: "쌍잎이", "두산": "뭉곰", SSG: "달탐", NC: "쿵쿵",
+  "롯데": "끼룩", "삼성": "갈기", KT: "위찌", "한화": "날래", "키움": "람이" };
+export function characterImg(team, mood = "default", size = 64, extra = "") {
+  const slug = CHARACTER_SLUG[team];
+  if (!slug) return `<img src="${BRAND_IMG}" alt="" width="${size}" height="${size}" class="char-img" style="object-fit:cover;object-position:left top;${extra}"/>`;
+  const file = mood === "win" || mood === "lose" ? `${slug}-${mood}` : slug;
+  const label = `${CHARACTER_NAME[team]}${mood === "win" ? " (이긴 날)" : mood === "lose" ? " (진 날)" : ""}`;
+  return `<img src="/assets/characters/${file}.svg" alt="${escapeHTML(label)}" width="${size}" height="${size}" class="char-img" style="${extra}"/>`;
+}
+
 export function escapeHTML(s) {
   if (s === null || s === undefined) return "";
   return String(s).replace(/[&<>"']/g, c => ({
@@ -24,7 +37,8 @@ export const state = {
   calendarSelected: "2026-09-12",
   signupMessage: "",
   signupUser: null,
-  rankingFilters: { scope: "all", metric: "winrate", verified_only: false },
+  rankingFilters: { scope: "friends", metric: "winrate", verified_only: false, crew_id: null },
+  crewList: null,           // /v1/crews (null=미로드, "off"=기능 꺼짐)
   rankingData: null,
   recordForm: {
     date: "2026-07-11",
@@ -48,7 +62,7 @@ export const state = {
   // SNS. 실제 /v1/social 응답만 들어간다. 샘플 폴백은 두지 않는다.
   social: {
     subtab: "feed",                           // feed|friends|crew|rank
-    feedScope: "friends",                     // friends|following|all
+    feedScope: "friends",                     // friends|following (전체 공개 피드 없음)
     feed: { items: null, next_cursor: null, loading: false, error: null },
     search: { q: "", items: [], loading: false, error: null, seq: 0 },
     connections: { kind: "friends", items: null, next_cursor: null, loading: false, error: null },
@@ -104,6 +118,31 @@ function backbar(title, back = "home") {
   </div>`;
 }
 
+// 섹션 머리: 기능 아이콘 + 제목(이미 escape된 HTML) + 우측 보조 요소.
+function sectionHead(ic, titleHtml, right = "") {
+  return `<h2 class="section">${ic && icon[ic] ? icon[ic] : ""}<span>${titleHtml}</span>${right ? `<span class="sec-right">${right}</span>` : ""}</h2>`;
+}
+// 빈/오류/안내 상태 블록. title/desc는 이미 escape된 HTML.
+function stateBlock({ ic = "dot", title = "", desc = "", kind = "", compact = false } = {}) {
+  return `<div class="state ${kind} ${compact ? "compact" : ""}" role="${kind === "error" ? "alert" : "status"}">
+    <span class="state-ic">${icon[ic] || icon.dot}</span>
+    <div>${title ? `<div class="state-title">${title}</div>` : ""}${desc ? `<div class="state-desc">${desc}</div>` : ""}</div>
+  </div>`;
+}
+function skeletonRows(n = 3) {
+  return `<div aria-busy="true" aria-label="불러오는 중">${Array.from({ length: n }, (_, i) =>
+    `<div class="skel skel-line ${i % 2 ? "w60" : ""}"></div>`).join("")}</div>`;
+}
+function rankRow(r, i, valueStr, sub = "") {
+  return `<div class="rank-row ${r.me ? "me" : ""}">
+    <span class="rank-no ${i === 0 ? "" : i === 1 ? "r2" : i === 2 ? "r3" : "rn"}">${i + 1}</span>
+    <div class="who"><span>${escapeHTML(r.nickname)}</span><span class="pill-k">${escapeHTML(r.team)}</span>
+      ${r.verified ? `<span class="sns-badge sns-badge-friend">인증</span>` : ""}${r.me ? `<span class="sns-badge sns-badge-me">나</span>` : ""}</div>
+    <div class="val">${valueStr}${sub ? `<small>${sub}</small>` : ""}</div>
+  </div>`;
+}
+const PLAY_SVG = `<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor" stroke="none"/></svg>`;
+
 // ---------------------------------------------------------------- 01 home
 // ---------------------------------------------------------------- 1차 배포 위젯
 function timeAgo(iso) {
@@ -121,106 +160,110 @@ export function renderClipsHtml() {
   const c = state.clips;
   if (c.items === null) {
     return c.error
-      ? `<div class="ticket caption" style="color:var(--warn)">쇼츠를 불러오지 못했어요: ${escapeHTML(c.error)}</div>`
-      : `<div class="ticket caption">쇼츠 불러오는 중…</div>`;
+      ? `<div class="ticket">${stateBlock({ ic: "clip", kind: "error", title: "쇼츠를 불러오지 못했어요", desc: escapeHTML(c.error) })}</div>`
+      : `<div class="clip-list" aria-busy="true" aria-label="쇼츠 불러오는 중">${[0, 1].map(() => `
+          <div class="skel-card"><div class="skel skel-thumb"></div>
+            <div class="skel-body"><div class="skel skel-line"></div><div class="skel skel-line w40"></div></div></div>`).join("")}</div>`;
   }
   if (!c.items.length) {
-    return `<div class="ticket caption">아직 가져온 쇼츠가 없어요. 네트워크 연결 후 다시 시도해 주세요.</div>`;
+    return `<div class="ticket">${stateBlock({ ic: "clip", title: "아직 가져온 쇼츠가 없어요", desc: "네트워크에 연결한 뒤 다시 열어 주세요." })}</div>`;
   }
   const cards = c.items.map(it => `
     <a class="clip-card" href="${escapeHTML(it.url)}" target="_blank" rel="noopener noreferrer"
-       data-clip-id="${escapeHTML(it.video_id)}">
+       data-clip-id="${escapeHTML(it.video_id)}" aria-label="${escapeHTML(it.title)} 재생">
       <div class="clip-thumb">
         <img src="${escapeHTML(it.thumbnail_url)}" alt="" loading="lazy" referrerpolicy="no-referrer"/>
-        <span class="clip-team pill-k">${escapeHTML(it.team_code)}</span>
-        <span class="clip-play">▶</span>
+        <span class="clip-play" aria-hidden="true">${PLAY_SVG}</span>
       </div>
       <div class="clip-meta">
         <div class="clip-title">${escapeHTML(it.title)}</div>
-        <div class="caption">${escapeHTML(timeAgo(it.published_at))} · 구단 공식 채널</div>
+        <div class="caption clip-sub">${escapeHTML(timeAgo(it.published_at))} · 구단 공식 채널</div>
       </div>
     </a>`).join("");
   const more = c.next_cursor
     ? `<div class="caption clip-more" data-clips-sentinel="1" style="text-align:center;padding:12px">${c.loading ? "불러오는 중…" : "아래로 내리면 더 보여요"}</div>`
     : `<div class="caption" style="text-align:center;padding:12px">마지막 쇼츠예요</div>`;
   return `<div class="clip-list">${cards}</div>${more}
-    <div class="caption" style="margin-top:4px">YouTube 구단 공식 채널의 Shorts 목록을 링크합니다. 탭하면 YouTube에서 열려요.</div>`;
+    <div class="caption" style="margin-top:4px;line-height:1.5">구단 공식 YouTube 채널의 쇼츠를 모았어요. 탭하면 앱 안에서 재생되고, 위아래로 넘겨 볼 수 있어요.</div>`;
 }
 
 export function renderStandingsHtml() {
   const st = state.standings;
-  if (!st) return `<div class="caption">순위 불러오는 중…</div>`;
-  if (!st.items || !st.items.length) return `<div class="caption">표시할 순위가 없어요.</div>`;
+  if (!st) return skeletonRows(5);
+  if (!st.items || !st.items.length) return stateBlock({ ic: "rank", title: "표시할 순위가 없어요", desc: "시즌 경기가 집계되면 여기에 보여요." });
   const myTeam = state.myProfile?.team_code;
   const rows = st.items.map(t => `
     <tr class="${t.team_code===myTeam?"mine":""}">
-      <td>${t.rank}</td><td style="text-align:left">${escapeHTML(t.team_name)}</td>
+      <td class="col-rank"><span class="rank-pill">${t.rank}</span></td><td class="col-name">${escapeHTML(t.team_name)}</td>
       <td>${t.games}</td><td>${t.wins}</td><td>${t.losses}</td><td>${t.draws}</td>
-      <td>${t.pct.toFixed(3)}</td><td>${t.games_behind === 0 ? "-" : t.games_behind.toFixed(1)}</td>
+      <td class="col-pct">${t.pct.toFixed(3)}</td><td>${t.games_behind === 0 ? "-" : t.games_behind.toFixed(1)}</td>
     </tr>`).join("");
   return `
     <table class="standings">
-      <thead><tr><th>순위</th><th style="text-align:left">팀</th><th>경기</th><th>승</th><th>패</th><th>무</th><th>승률</th><th>차</th></tr></thead>
+      <thead><tr><th class="col-rank">순위</th><th class="col-name">팀</th><th>경기</th><th>승</th><th>패</th><th>무</th><th>승률</th><th>차</th></tr></thead>
       <tbody>${rows}</tbody>
     </table>
-    <div class="caption" style="margin-top:8px">
-      ${st.sample ? '<span class="badge-sample">샘플</span> ' : ""}${escapeHTML(st.note || "")}${st.as_of ? ` · ${escapeHTML(st.as_of)} 기준` : ""}
+    <div class="caption table-foot">
+      ${st.sample ? '<span class="badge-sample">샘플</span>' : ""}<span>${escapeHTML(st.note || "")}${st.as_of ? ` · ${escapeHTML(st.as_of)} 기준` : ""}</span>
     </div>`;
 }
 
-function splitTable(rows, emptyText) {
-  if (!rows || !rows.length) return `<div class="caption">${emptyText}</div>`;
+function splitTable(rows, emptyText, label = "구분") {
+  if (!rows || !rows.length) return stateBlock({ ic: "ticket", title: emptyText, desc: "직관을 기록하면 경기 종료 후 자동으로 집계돼요.", compact: true });
   return `<table class="standings">
-    <thead><tr><th style="text-align:left">구분</th><th>직관</th><th>승</th><th>패</th><th>무</th><th>승률</th></tr></thead>
-    <tbody>${rows.map(r => `<tr><td style="text-align:left">${escapeHTML(r.label)}</td><td>${r.visits}</td>
-      <td>${r.wins}</td><td>${r.losses}</td><td>${r.draws}</td><td>${escapeHTML(r.winrate_pct)}</td></tr>`).join("")}</tbody>
+    <thead><tr><th class="col-name">${escapeHTML(label)}</th><th>직관</th><th>승</th><th>패</th><th>무</th><th>승률</th></tr></thead>
+    <tbody>${rows.map(r => `<tr><td class="col-name">${escapeHTML(r.label)}</td><td>${r.visits}</td>
+      <td>${r.wins}</td><td>${r.losses}</td><td>${r.draws}</td><td class="col-pct">${escapeHTML(r.winrate_pct)}</td></tr>`).join("")}</tbody>
   </table>`;
 }
 
 function renderMyInsights() {
   const sp = state.splits;
   const wh = state.winningHitters;
-  const whHtml = !wh ? `<div class="caption">불러오는 중…</div>`
+  const rankCls = r => r === 1 ? "" : r === 2 ? "r2" : r === 3 ? "r3" : "rn";
+  const whHtml = !wh ? skeletonRows(3)
     : !wh.items.length
-      ? `<div class="caption">${wh.wins ? "이긴 경기의 결승타 기록이 아직 없어요." : "아직 직관 승리가 없어요."} ${escapeHTML(wh.note || "")}</div>`
+      ? stateBlock({ ic: "bat", title: wh.wins ? "이긴 경기의 결승타 기록이 아직 없어요" : "아직 직관 승리가 없어요",
+                     desc: escapeHTML(wh.note || ""), compact: true })
       : `${wh.items.map(i => `
-        <div class="row">
-          <div class="row-tight" style="gap:10px">
-            <span class="rank-no">${i.rank}</span>
-            <div>
-              <div style="font-weight:800">${escapeHTML(i.player_name)} <span class="pill-k">${escapeHTML(i.team_code)}</span></div>
-              <div class="caption">${i.games.map(escapeHTML).join(" · ")}</div>
-            </div>
+        <div class="list-row">
+          <span class="rank-no ${rankCls(i.rank)}">${i.rank}</span>
+          <div class="main">
+            <div class="name">${escapeHTML(i.player_name)} <span class="pill-k">${escapeHTML(i.team_code)}</span></div>
+            <div class="caption" style="margin-top:2px">${i.games.map(escapeHTML).join(" · ")}</div>
           </div>
-          <div style="font-weight:900;color:var(--forest)">${i.count}회</div>
+          <div class="metric">${i.count}<small>회</small></div>
         </div>`).join("")}
-        <div class="caption" style="margin-top:6px">${wh.sample ? '<span class="badge-sample">샘플</span> ' : ""}${escapeHTML(wh.note || "")}</div>`;
+        <div class="caption table-foot">${wh.sample ? '<span class="badge-sample">샘플</span>' : ""}<span>${escapeHTML(wh.note || "")}</span></div>`;
   return `
-    <h2 class="section">상대 구단별 직관</h2>
-    <div class="ticket">${sp ? splitTable(sp.by_opponent, "아직 종료된 직관 경기가 없어요.") : '<div class="caption">불러오는 중…</div>'}</div>
-    <h2 class="section">구장별 직관</h2>
-    <div class="ticket">${sp ? splitTable(sp.by_stadium, "아직 종료된 직관 경기가 없어요.") : '<div class="caption">불러오는 중…</div>'}</div>
-    ${sp ? `<div class="caption" style="margin-top:6px">${escapeHTML(sp.note)}</div>` : ""}
-    <h2 class="section">내가 간 날 결승타 랭킹</h2>
-    <div class="ticket">${whHtml}</div>`;
+    ${sectionHead("versus", "상대 구단별 직관")}
+    <div class="ticket flush-table">${sp ? splitTable(sp.by_opponent, "아직 종료된 직관 경기가 없어요", "상대") : skeletonRows(4)}</div>
+    ${sectionHead("stadium", "구장별 직관")}
+    <div class="ticket flush-table">${sp ? splitTable(sp.by_stadium, "아직 종료된 직관 경기가 없어요", "구장") : skeletonRows(3)}</div>
+    ${sp ? `<div class="caption" style="margin-top:8px;line-height:1.5">${escapeHTML(sp.note)}</div>` : ""}
+    ${sectionHead("bat", "내가 간 날 결승타 랭킹")}
+    <div class="ticket flush-table">${whHtml}</div>`;
 }
 
 export function renderFollowingStatsHtml() {
   const f = state.followingStats;
-  if (f.loading && !f.items) return `<div class="caption">불러오는 중…</div>`;
-  if (f.error) return `<div class="caption" style="color:var(--warn)">로드 실패: ${escapeHTML(f.error)}</div>`;
-  if (!f.items || !f.items.length) return `<div class="caption">아직 팔로우한 친구가 없어요. 위에서 닉네임으로 찾아 팔로우해 보세요.</div>`;
-  return f.items.map(u => `
-    <div class="row" data-user-row="${escapeHTML(String(u.id))}">
-      <div class="row-tight" style="gap:8px;min-width:0">
-        <span class="avatar">${escapeHTML((u.nickname||"?")[0])}</span>
-        <div style="min-width:0">
-          <div style="font-weight:800">${escapeHTML(u.nickname)} ${u.team_code?`<span class="pill-k">${escapeHTML(u.team_code)}</span>`:""} ${relationBadge(u.relation||{})}</div>
-          <div class="caption">볼 수 있는 직관 ${u.visible_games}경기 · ${u.wins}승 ${u.losses}패 ${u.draws}무</div>
-        </div>
+  if (f.loading && !f.items) return skeletonRows(3);
+  if (f.error) return stateBlock({ ic: "trend", kind: "error", title: "승률을 불러오지 못했어요", desc: escapeHTML(f.error), compact: true });
+  if (!f.items || !f.items.length) return stateBlock({ ic: "follow", title: "아직 팔로우한 친구가 없어요", desc: "위에서 닉네임으로 찾아 팔로우해 보세요." });
+  return f.items.map(u => {
+    const dec = (u.wins || 0) + (u.losses || 0);
+    const ratio = dec ? Math.round((u.wins / dec) * 100) : 0;
+    return `
+    <div class="list-row" data-user-row="${escapeHTML(String(u.id))}">
+      <span class="avatar">${escapeHTML((u.nickname||"?")[0])}</span>
+      <div class="main">
+        <div class="name">${escapeHTML(u.nickname)} ${u.team_code?`<span class="pill-k">${escapeHTML(u.team_code)}</span>`:""} ${relationBadge(u.relation||{})}</div>
+        <div class="caption" style="margin-top:2px">볼 수 있는 직관 ${u.visible_games}경기 · ${u.wins}승 ${u.losses}패 ${u.draws}무</div>
+        ${dec ? `<div class="meter" aria-hidden="true"><i style="width:${ratio}%"></i></div>` : ""}
       </div>
-      <div style="font-weight:900;color:var(--forest);flex:none">${escapeHTML(u.winrate_pct)}</div>
-    </div>`).join("") + `<div class="caption" style="margin-top:6px">친구가 공개한 범위의 기록만으로 계산해요.</div>`;
+      <div class="metric ${dec ? "" : "muted"}">${escapeHTML(u.winrate_pct)}${dec ? '<small class="sub">승률</small>' : '<small class="sub">기록 없음</small>'}</div>
+    </div>`;
+  }).join("") + `<div class="caption table-foot"><span>친구가 공개한 기록만으로 계산해요.</span></div>`;
 }
 
 export function screen_home() {
@@ -253,6 +296,8 @@ export function screen_home() {
       };
     }
   }
+  const myTeam = state.myProfile?.team_code || profile.team;
+  const mood = hasRecent && recent.result === "W" ? "win" : hasRecent && recent.result === "L" ? "lose" : "default";
   const recentDate = recent.date.replaceAll("-", "·");
   const recentScore = (recent.home_score == null)
     ? `${recent.home} vs ${recent.away}` : `${recent.home} ${recent.home_score} : ${recent.away_score} ${recent.away}`;
@@ -267,12 +312,15 @@ export function screen_home() {
       </div>
     </div>
 
-    <h2 class="section">내 시즌 티켓</h2>
+    ${sectionHead("ticket", "내 시즌 티켓")}
     <div class="ticket notch">
       <div class="head">
-        <div>
-          <div class="label">${escapeHTML(user.nickname)} · ${escapeHTML(user.team_name || profile.team_name)}</div>
-          <div class="big">${total}<span style="font-size:14px;color:var(--mute);margin-left:4px">경기</span></div>
+        <div style="display:flex;gap:12px;align-items:center">
+          ${characterImg(myTeam, mood, 64, "flex:none")}
+          <div>
+            <div class="label">${escapeHTML(user.nickname)} · ${escapeHTML(user.team_name || profile.team_name)}</div>
+            <div class="big">${total}<span style="font-size:14px;color:var(--mute);margin-left:4px">경기</span></div>
+          </div>
         </div>
         <div style="text-align:right">
           <div class="label">승 · 패 · 무</div>
@@ -291,39 +339,40 @@ export function screen_home() {
           <div class="caption">${total >= 10 ? "직관 10회 달성" : "직관을 쌓아 레벨업"}</div>
         </div>
       </div>
-      <div class="caption" style="margin-top:8px">무승부·취소·연기는 분모에서 제외합니다.</div>
+      <div class="caption" style="margin-top:10px">승률은 승÷(승+패)예요. 무승부·취소·연기 경기는 빼고 계산해요.</div>
     </div>
 
-    <button class="cta-primary accent" data-nav="record" style="margin-top:14px">
+    <button class="cta-primary accent" data-nav="record" style="margin-top:16px;min-height:52px">
       ${icon.plus}<span>직관 기록하기</span>
     </button>
 
-    <h2 class="section">최근 직관</h2>
+    ${sectionHead("stadium", "최근 직관")}
     ${hasRecent ? `
-    <div class="ticket" data-nav="verification" style="cursor:pointer">
-      <div class="head">
-        <div>
+    <div class="ticket recent-card" data-nav="verification" style="cursor:pointer" aria-label="최근 직관 인증 상세 보기">
+      <div class="head" style="align-items:center">
+        <div style="min-width:0">
           <span class="pill-k">${escapeHTML(recentDate)}</span>
-          <div style="font-weight:800;font-size:16px;margin-top:4px">${escapeHTML(recentScore)}</div>
-          <div class="caption">${escapeHTML(recent.stadium)}</div>
+          <div style="font-weight:800;font-size:17px;margin-top:6px;letter-spacing:-0.3px">${escapeHTML(recentScore)}</div>
+          <div class="caption" style="margin-top:2px">${escapeHTML(recent.stadium)}</div>
         </div>
-        <span class="result-tag result-${recent.result || "W"}">${recent.result === "L" ? "패" : recent.result === "D" ? "무" : "승"}</span>
+        <div class="row-tight" style="gap:6px;flex:none">
+          <span class="result-big result-${recent.result || "W"}">${recent.result === "L" ? "패" : recent.result === "D" ? "무" : "승"}</span>
+          <span style="color:var(--mute)">${icon.chevron}</span>
+        </div>
       </div>
     </div>` : `
     <div class="ticket">
-      <div class="caption">아직 등록된 직관이 없어요. 첫 기록을 남겨볼까요?</div>
+      ${stateBlock({ ic: "ticket", title: "아직 등록된 직관이 없어요", desc: "첫 직관을 기록하면 여기에 티켓이 쌓여요." })}
     </div>`}
 
-    <h2 class="section">팀 순위</h2>
-    <div class="ticket" id="home-standings">${renderStandingsHtml()}</div>
+    ${sectionHead("rank", "팀 순위")}
+    <div class="ticket flush-table" id="home-standings">${renderStandingsHtml()}</div>
 
-    <h2 class="section" style="display:flex;justify-content:space-between;align-items:center">
-      <span>${state.clips.mode === "all" || !state.clips.team ? "KBO 최신 쇼츠" : `${escapeHTML(state.clips.team)} 쇼츠`}</span>
-      <span class="segments" style="margin:0">
-        <button class="${state.clips.mode==="mine"?"active":""}" data-action="clips-mode" data-value="mine">내 팀</button>
-        <button class="${state.clips.mode==="all"?"active":""}" data-action="clips-mode" data-value="all">전체</button>
-      </span>
-    </h2>
+    ${sectionHead("clip", state.clips.mode === "all" || !state.clips.team ? "KBO 최신 쇼츠" : `${escapeHTML(state.clips.team)} 쇼츠`,
+      `<span class="segments seg-compact" role="group" aria-label="쇼츠 범위">
+        <button class="${state.clips.mode==="mine"?"active":""}" data-action="clips-mode" data-value="mine" aria-pressed="${state.clips.mode==="mine"}">내 팀</button>
+        <button class="${state.clips.mode==="all"?"active":""}" data-action="clips-mode" data-value="all" aria-pressed="${state.clips.mode==="all"}">전체</button>
+      </span>`)}
     <div id="home-clips">${renderClipsHtml()}</div>
   </div>
   ${tabbar("home")}${homeIndicator()}`;
@@ -376,12 +425,12 @@ export function screen_calendar() {
   <div class="content">
     <div class="row" style="padding:4px 0 0">
       <h1 class="page-title" style="margin:0">${monthLabel}</h1>
-      <div class="row-tight">
-        <button class="chip" data-action="cal-prev" data-value="${prevKey}">‹ ${+prevKey.split("-")[1]}월</button>
-        <button class="chip" data-action="cal-next" data-value="${nextKey}">${+nextKey.split("-")[1]}월 ›</button>
+      <div class="row-tight" style="gap:6px">
+        <button class="chip icon-chip" data-action="cal-prev" data-value="${prevKey}" aria-label="${+prevKey.split("-")[1]}월로 이동">${icon.back}<span>${+prevKey.split("-")[1]}월</span></button>
+        <button class="chip icon-chip" data-action="cal-next" data-value="${nextKey}" aria-label="${+nextKey.split("-")[1]}월로 이동"><span>${+nextKey.split("-")[1]}월</span>${icon.chevron}</button>
       </div>
     </div>
-    <div class="caption">회고 모드 · 당월 기록 ${Object.keys(myByDate).length}건</div>
+    <div class="caption">2026 시즌 돌아보기 · 이번 달 기록 ${Object.keys(myByDate).length}건</div>
 
     <div class="calendar-grid" style="margin-top:12px">
       ${dayNames.map(n => `<div class="cal-head">${n}</div>`).join("")}
@@ -393,7 +442,7 @@ export function screen_calendar() {
       }).join("")}
     </div>
 
-    <h2 class="section">선택한 날짜 · ${sel}</h2>
+    ${sectionHead("calendarDay", `선택한 날짜 · ${escapeHTML(sel)}`)}
     ${selRec ? `
       <div class="ticket notch">
         <div class="head">
@@ -402,24 +451,24 @@ export function screen_calendar() {
             <div style="font-weight:800;font-size:16px;margin-top:4px">${escapeHTML(selRec.game || "")}</div>
             <div class="caption">${escapeHTML(selRec.place || "")}</div>
           </div>
-          <span class="result-tag result-${selRec.result}">${selRec.label}</span>
+          <span class="result-big result-${selRec.result}">${selRec.label}</span>
         </div>
         ${selRec.memo ? `<div class="divider"></div><div class="caption">${escapeHTML(selRec.memo)}</div>` : ""}
         ${selRec.attendance_id ? `
         <div style="display:flex;gap:8px;margin-top:10px">
-          <button class="cta-ghost" data-action="record-edit" data-value="${selRec.attendance_id}" style="flex:1">수정</button>
-          <button class="cta-ghost" data-action="record-delete" data-value="${selRec.attendance_id}" style="flex:1;color:var(--warn);border-color:var(--warn)">삭제</button>
+          <button class="cta-ghost" data-action="record-edit" data-value="${selRec.attendance_id}" style="flex:1">${icon.edit}수정</button>
+          <button class="cta-ghost danger" data-action="record-delete" data-value="${selRec.attendance_id}" style="flex:1">${icon.trash}삭제</button>
         </div>` : ""}
       </div>` : `
-      <div class="ticket"><div class="caption">선택한 날짜에 기록이 없습니다.</div></div>`}
+      <div class="ticket">${stateBlock({ ic: "ticket", title: "이 날짜에는 기록이 없어요", desc: "아래 버튼으로 이 날의 직관을 남겨 보세요.", compact: true })}</div>`}
 
     <button class="cta-primary accent" data-action="record-new-at" data-value="${sel}" style="margin-top:14px">
       ${icon.plus}<span>이 날짜로 기록하기</span>
     </button>
 
-    <div class="note" style="margin-top:14px">
-      결과 라벨은 색상만으로 표시하지 않고 <b>승/패/무/취소/연기</b> 문자를 병기합니다.
-      취소·연기는 승률 분모에서 제외됩니다.
+    <div class="note" style="margin-top:16px">
+      결과는 색과 함께 <b>승·패·무·취소·연기</b> 글자로도 표시해요.
+      취소·연기 경기는 승률 계산에서 빠져요.
     </div>
   </div>
   ${tabbar("calendar")}${homeIndicator()}`;
@@ -435,7 +484,6 @@ const RESULT_LABEL = { W: "승", L: "패", D: "무" };
 const FEED_SCOPES = [
   { id: "friends", label: "친구 (맞팔)" },
   { id: "following", label: "팔로잉" },
-  { id: "all", label: "전체 공개" },
 ];
 const CONN_KINDS = [
   { id: "friends", label: "맞팔 친구" },
@@ -462,9 +510,9 @@ function followButton(user) {
   const rel = user.relation || {};
   const pending = state.social.pending[`follow:${user.id}`];
   if (rel.following) {
-    return `<button class="chip" data-action="social-unfollow" data-value="${escapeHTML(String(user.id))}" ${pending?"disabled":""}>${pending?"해제 중":"언팔로우"}</button>`;
+    return `<button class="chip" data-action="social-unfollow" data-value="${escapeHTML(String(user.id))}" ${pending?"disabled":""} aria-label="${escapeHTML(user.nickname||"")} 팔로우 취소">${pending?"취소 중":`${icon.following}팔로잉`}</button>`;
   }
-  return `<button class="chip on" data-action="social-follow" data-value="${escapeHTML(String(user.id))}" ${pending?"disabled":""}>${pending?"요청 중":"팔로우"}</button>`;
+  return `<button class="chip on" data-action="social-follow" data-value="${escapeHTML(String(user.id))}" ${pending?"disabled":""} aria-label="${escapeHTML(user.nickname||"")} 팔로우">${pending?"요청 중":`${icon.follow}팔로우`}</button>`;
 }
 
 function blockButton(user) {
@@ -481,18 +529,16 @@ function renderUserRow(user, opts = {}) {
   const isSelf = state.myProfile && state.myProfile.id === user.id;
   if (isSelf) return "";
   return `
-    <div class="row" data-user-row="${escapeHTML(String(user.id))}">
-      <div class="row-tight" style="gap:8px;flex:1;min-width:0">
-        <span class="avatar">${escapeHTML((user.nickname||"?")[0])}</span>
-        <div style="min-width:0">
-          <div style="font-weight:800;display:flex;gap:6px;align-items:center;flex-wrap:wrap">
-            <span>${escapeHTML(user.nickname||"")}</span>
-            ${user.team_code ? `<span class="pill-k">${escapeHTML(user.team_code)}</span>` : ""}
-            ${relationBadge(rel)}
-          </div>
+    <div class="list-row" data-user-row="${escapeHTML(String(user.id))}">
+      <span class="avatar">${escapeHTML((user.nickname||"?")[0])}</span>
+      <div class="main">
+        <div class="name">
+          <span>${escapeHTML(user.nickname||"")}</span>
+          ${user.team_code ? `<span class="pill-k">${escapeHTML(user.team_code)}</span>` : ""}
+          ${relationBadge(rel)}
         </div>
       </div>
-      <div class="row-tight" style="gap:6px;flex:none">
+      <div class="actions">
         ${opts.includeFollow !== false ? followButton(user) : ""}
         ${opts.includeBlock !== false ? blockButton(user) : ""}
       </div>
@@ -514,27 +560,27 @@ function renderFeedItem(item) {
     ? `좌석 비공개`
     : (item.seat ? `좌석 ${escapeHTML(item.seat)}` : "좌석 미입력");
   const memoBlock = item.memo
-    ? `<div style="margin-top:8px;font-size:13px;color:var(--ink-2);white-space:pre-wrap">${escapeHTML(item.memo)}</div>`
+    ? `<div class="feed-memo">${escapeHTML(item.memo)}</div>`
     : "";
   const actions = isOwn ? "" : `
-    <div class="row-tight" style="gap:6px;margin-top:8px">
+    <div class="row-tight feed-actions">
       ${reportButton("attendance", item.id, `${a.nickname||""}의 기록`)}
       ${blockButton(a)}
     </div>`;
   return `
-    <div class="ticket" style="margin-top:10px" data-feed-item="${escapeHTML(String(item.id))}" data-author-id="${escapeHTML(String(a.id||""))}">
-      <div class="row-tight" style="gap:10px;align-items:flex-start">
+    <div class="ticket feed-card" data-feed-item="${escapeHTML(String(item.id))}" data-author-id="${escapeHTML(String(a.id||""))}">
+      <div class="row-tight" style="gap:12px;align-items:flex-start">
         <span class="avatar">${escapeHTML((a.nickname||"?")[0])}</span>
         <div style="flex:1;min-width:0">
-          <div style="font-weight:800;display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+          <div class="feed-name">
             <span>${escapeHTML(a.nickname||"")}</span>
             ${a.team_code ? `<span class="pill-k">${escapeHTML(a.team_code)}</span>` : ""}
             ${isOwn ? `<span class="sns-badge sns-badge-me">내 기록</span>` : relationBadge(a.relation)}
           </div>
-          <div class="caption">${escapeHTML(g.game_date||"")} · ${scoreStr}${item.cheer_team ? ` · 응원 ${escapeHTML(item.cheer_team)}`:""}</div>
-          <div class="caption">${escapeHTML(seatStr)} · ${escapeHTML(privacy)}${resultTag?" · ":""}</div>
-          ${resultTag}
+          <div class="feed-game">${scoreStr}</div>
+          <div class="caption">${escapeHTML(g.game_date||"")}${item.cheer_team ? ` · 응원 ${escapeHTML(item.cheer_team)}`:""} · ${escapeHTML(seatStr)} · ${escapeHTML(privacy)}</div>
         </div>
+        ${resultTag ? `<span class="feed-result">${resultTag}</span>` : ""}
       </div>
       ${memoBlock}
       ${actions}
@@ -553,28 +599,28 @@ function renderFeedPane() {
   let listHtml;
   if (isCapture && (!f.items || f.items.length === 0)) {
     const sampleHtml = friendsFeed.map(fs => `
-      <div class="ticket" style="margin-top:10px">
-        <div class="row-tight" style="gap:10px">
+      <div class="ticket feed-card">
+        <div class="row-tight" style="gap:12px">
           <span class="avatar">${escapeHTML(fs.avatar)}</span>
           <div style="flex:1">
-            <div style="font-weight:800">${escapeHTML(fs.who)} <span class="pill-k">${escapeHTML(fs.team)}</span> <span class="badge-sample">샘플</span></div>
+            <div class="feed-name">${escapeHTML(fs.who)} <span class="pill-k">${escapeHTML(fs.team)}</span> <span class="badge-sample">샘플</span></div>
             <div class="caption">${escapeHTML(fs.chip)}</div>
           </div>
         </div>
-        <div style="margin-top:8px;font-size:13px;color:var(--ink-2)">${escapeHTML(fs.msg)}</div>
+        <div class="feed-memo">${escapeHTML(fs.msg)}</div>
       </div>`).join("");
     listHtml = sampleHtml;
   }
-  else if (f.loading && !f.items) listHtml = `<div class="ticket"><div class="caption">불러오는 중…</div></div>`;
-  else if (f.error) listHtml = `<div class="ticket"><div class="caption" style="color:var(--warn)">피드 로드 실패: ${escapeHTML(f.error)}</div><button class="chip" data-action="social-feed-reload" style="margin-top:8px">다시 시도</button></div>`;
-  else if (!f.items || f.items.length === 0) listHtml = `<div class="ticket"><div class="caption">아직 ${escapeHTML(scope==="friends"?"친구":scope==="following"?"팔로잉":"공개")} 피드가 비어 있습니다. 공개범위를 확인하거나 사용자를 팔로우해 보세요.</div></div>`;
+  else if (f.loading && !f.items) listHtml = `<div class="ticket feed-card">${skeletonRows(3)}</div>`;
+  else if (f.error) listHtml = `<div class="ticket feed-card">${stateBlock({ ic: "friend", kind: "error", title: "피드를 불러오지 못했어요", desc: escapeHTML(f.error) })}<button class="chip" data-action="social-feed-reload" style="margin-top:4px;width:100%">다시 시도</button></div>`;
+  else if (!f.items || f.items.length === 0) listHtml = `<div class="ticket feed-card">${stateBlock({ ic: "friend", title: `아직 ${escapeHTML(scope==="friends"?"친구":scope==="following"?"팔로잉":"공개")} 피드가 비어 있어요`, desc: "친구 탭에서 팔로우하면 친구의 직관 기록이 여기에 보여요." })}</div>`;
   else listHtml = f.items.map(renderFeedItem).join("");
   const more = f.next_cursor ? `<button class="cta-ghost" data-action="social-feed-more" style="width:100%;margin-top:10px" ${f.loading?"disabled":""}>${f.loading?"불러오는 중…":"더 보기"}</button>` : "";
   return `
     <div class="segments sns-sub-segments" style="margin:8px 0" id="seg-feed-scope">${segs}</div>
-    <div class="row" style="padding:4px 0;gap:6px">
-      <button class="chip" data-action="social-feed-reload">새로고침</button>
-      <span class="caption">위로 당겨 새로고침 대신 수동 버튼입니다.</span>
+    <div class="row" style="padding:2px 0;gap:8px">
+      <span class="caption">새 기록은 새로고침으로 불러와요.</span>
+      <button class="chip icon-chip" data-action="social-feed-reload">${icon.refresh}새로고침</button>
     </div>
     <div id="sns-feed-list">${listHtml}</div>
     ${more}`;
@@ -587,83 +633,62 @@ function renderFriendPane() {
   const kinds = CONN_KINDS.map(k =>
     `<button class="${c.kind===k.id?"active":""}" data-action="social-conn-kind" data-value="${k.id}">${escapeHTML(k.label)}</button>`
   ).join("");
-  let searchListHtml;
-  if (s.loading) searchListHtml = `<div class="caption">검색 중…</div>`;
-  else if (s.error) searchListHtml = `<div class="caption" style="color:var(--warn)">검색 실패: ${escapeHTML(s.error)}</div>`;
-  else if (!s.q) searchListHtml = `<div class="caption">닉네임 2자 이상을 입력하세요. 자신·차단한 사용자·비공개 사용자는 결과에 나오지 않습니다.</div>`;
-  else if (s.q.length < 2) searchListHtml = `<div class="caption">2자 이상 입력하세요.</div>`;
-  else if (!s.items || s.items.length === 0) searchListHtml = `<div class="caption">"${escapeHTML(s.q)}" 검색 결과가 없습니다.</div>`;
-  else searchListHtml = s.items.map(u => renderUserRow(u, { includeBlock: true })).join("");
+  const searchListHtml = renderSearchListHtml();
 
-  let connListHtml;
-  if (c.loading && !c.items) connListHtml = `<div class="caption">불러오는 중…</div>`;
-  else if (c.error) connListHtml = `<div class="caption" style="color:var(--warn)">로드 실패: ${escapeHTML(c.error)}</div>`;
-  else if (!c.items || c.items.length === 0) connListHtml = `<div class="caption">아직 ${escapeHTML(CONN_KINDS.find(k=>k.id===c.kind)?.label||"")} 목록이 비어 있습니다.</div>`;
-  else connListHtml = c.items.map(u => renderUserRow(u, { includeBlock: true })).join("");
-  const connMore = c.next_cursor ? `<button class="chip" data-action="social-conn-more" style="margin-top:8px" ${c.loading?"disabled":""}>${c.loading?"…":"더 보기"}</button>` : "";
+  const connListHtml = renderConnListHtml();
+  const connMore = c.next_cursor ? `<button class="chip" data-action="social-conn-more" style="margin-top:8px;width:100%" ${c.loading?"disabled":""}>${c.loading?"불러오는 중…":"더 보기"}</button>` : "";
 
-  let blockListHtml;
-  if (b.loading && !b.items) blockListHtml = `<div class="caption">불러오는 중…</div>`;
-  else if (b.error) blockListHtml = `<div class="caption" style="color:var(--warn)">로드 실패: ${escapeHTML(b.error)}</div>`;
-  else if (!b.items || b.items.length === 0) blockListHtml = `<div class="caption">차단한 사용자가 없습니다.</div>`;
-  else blockListHtml = b.items.map(u => `
-    <div class="row" data-user-row="${escapeHTML(String(u.id))}">
-      <div class="row-tight" style="gap:8px">
-        <span class="avatar">${escapeHTML((u.nickname||"?")[0])}</span>
-        <div>
-          <div style="font-weight:800">${escapeHTML(u.nickname||"")} ${u.team_code?`<span class="pill-k">${escapeHTML(u.team_code)}</span>`:""}</div>
-        </div>
-      </div>
-      <button class="chip" data-action="social-unblock" data-value="${escapeHTML(String(u.id))}" ${state.social.pending[`unblock:${u.id}`]?"disabled":""}>${state.social.pending[`unblock:${u.id}`]?"해제 중":"차단 해제"}</button>
-    </div>`).join("");
+  const blockListHtml = renderBlocksListHtml();
 
   return `
-    <h2 class="section">친구 찾기</h2>
-    <div class="ticket">
+    ${sectionHead("search", "친구 찾기")}
+    <div class="ticket flush-table">
       <div class="form-row" style="margin:0">
         <label for="sns-search">닉네임 검색</label>
-        <input id="sns-search" placeholder="닉네임 (최소 2자)" autocomplete="off" value="${escapeHTML(s.q||"")}" />
-        <div class="hint">입력을 멈추면 자동으로 검색합니다.</div>
+        <div class="search-field">${icon.search}
+          <input id="sns-search" type="search" enterkeyhint="search" placeholder="닉네임 2자 이상" autocomplete="off" value="${escapeHTML(s.q||"")}" />
+        </div>
+        <div class="hint">입력을 멈추면 바로 검색해요.</div>
       </div>
       <div id="sns-search-list" style="margin-top:8px">${searchListHtml}</div>
     </div>
 
-    <h2 class="section">팔로우한 친구 직관 승률</h2>
-    <div class="ticket"><div id="sns-following-stats">${renderFollowingStatsHtml()}</div></div>
+    ${sectionHead("trend", "팔로우한 친구 직관 승률")}
+    <div class="ticket flush-table"><div id="sns-following-stats">${renderFollowingStatsHtml()}</div></div>
 
-    <h2 class="section">연결</h2>
+    ${sectionHead("friend", "연결")}
     <div class="segments sns-sub-segments" id="seg-conn">${kinds}</div>
-    <div class="ticket" style="margin-top:8px"><div id="sns-conn-list">${connListHtml}</div>${connMore}</div>
+    <div class="ticket flush-table" style="margin-top:8px"><div id="sns-conn-list">${connListHtml}</div>${connMore}</div>
 
-    <h2 class="section">차단 목록</h2>
-    <div class="ticket"><div id="sns-blocks-list">${blockListHtml}</div></div>
-    <div class="caption" style="margin-top:6px">차단을 해제해도 이전 팔로우 관계는 자동으로 복원되지 않습니다.</div>`;
+    ${sectionHead("block", "차단 목록")}
+    <div class="ticket flush-table"><div id="sns-blocks-list">${blockListHtml}</div></div>
+    <div class="caption" style="margin-top:8px;line-height:1.5">차단을 해제해도 이전 팔로우 관계는 자동으로 돌아오지 않아요.</div>`;
 }
 
 function renderReportModal() {
   const r = state.social.report;
   if (!r.open) return "";
   const options = REPORT_REASONS.map(x =>
-    `<label style="display:flex;gap:6px;align-items:center;margin-right:10px">
+    `<label class="radio-chip">
       <input type="radio" name="sns-report-reason" value="${x.id}" ${r.reason===x.id?"checked":""}/> ${escapeHTML(x.label)}
     </label>`
   ).join("");
   return `
     <div class="sns-modal-backdrop">
       <div class="sns-modal" role="dialog" aria-label="신고">
-        <div style="font-weight:800;margin-bottom:6px">신고 대상</div>
+        <div style="font-weight:800;font-size:17px;margin-bottom:4px">신고하기</div>
         <div class="caption" style="margin-bottom:10px">${escapeHTML(r.open.target_type==="user"?"사용자":"기록")} · ${escapeHTML(r.open.label||"")}</div>
         <div class="form-row" style="margin:0">
           <label>사유</label>
-          <div style="display:flex;flex-wrap:wrap;gap:4px" id="sns-report-reasons">${options}</div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px" id="sns-report-reasons" role="radiogroup" aria-label="신고 사유">${options}</div>
         </div>
         <div class="form-row">
-          <label>상세 (선택, 최대 1000자)</label>
-          <textarea id="sns-report-detail" maxlength="1000" placeholder="보조 설명을 적어 주세요">${escapeHTML(r.detail||"")}</textarea>
+          <label for="sns-report-detail">자세한 내용 (선택, 최대 1000자)</label>
+          <textarea id="sns-report-detail" maxlength="1000" placeholder="예: 같은 내용을 반복해서 올려요">${escapeHTML(r.detail||"")}</textarea>
         </div>
         <div class="caption" id="sns-report-msg" role="status" aria-live="polite">${escapeHTML(r.msg||"")}</div>
         <div class="form-actions">
-          <button class="btn-primary" data-action="social-report-submit" ${r.submitting?"disabled":""}>${r.submitting?"전송 중…":"신고 접수"}</button>
+          <button class="btn-primary" data-action="social-report-submit" ${r.submitting?"disabled":""}>${r.submitting?"보내는 중…":"신고 보내기"}</button>
           <button class="btn-link" data-action="social-report-cancel">취소</button>
         </div>
       </div>
@@ -674,32 +699,30 @@ export function renderFeedPaneHtml() { return renderFeedPane(); }
 export function renderReportModalHtml() { return renderReportModal(); }
 export function renderSearchListHtml() {
   const s = state.social.search;
-  if (s.loading) return `<div class="caption">검색 중…</div>`;
-  if (s.error) return `<div class="caption" style="color:var(--warn)">검색 실패: ${escapeHTML(s.error)}</div>`;
-  if (!s.q) return `<div class="caption">닉네임 2자 이상을 입력하세요. 자신·차단한 사용자·비공개 사용자는 결과에 나오지 않습니다.</div>`;
-  if (s.q.length < 2) return `<div class="caption">2자 이상 입력하세요.</div>`;
-  if (!s.items || s.items.length === 0) return `<div class="caption">"${escapeHTML(s.q)}" 검색 결과가 없습니다.</div>`;
+  if (s.loading) return skeletonRows(2);
+  if (s.error) return stateBlock({ ic: "search", kind: "error", title: "검색하지 못했어요", desc: escapeHTML(s.error), compact: true });
+  if (!s.q) return `<div class="caption" style="line-height:1.5">나, 차단한 사용자, 비공개 계정은 검색되지 않아요.</div>`;
+  if (s.q.length < 2) return `<div class="caption">2자 이상 입력해 주세요.</div>`;
+  if (!s.items || s.items.length === 0) return stateBlock({ ic: "search", title: `“${escapeHTML(s.q)}” 검색 결과가 없어요`, desc: "닉네임을 다시 확인해 주세요.", compact: true });
   return s.items.map(u => renderUserRow(u, { includeBlock: true })).join("");
 }
 export function renderConnListHtml() {
   const c = state.social.connections;
-  if (c.loading && !c.items) return `<div class="caption">불러오는 중…</div>`;
-  if (c.error) return `<div class="caption" style="color:var(--warn)">로드 실패: ${escapeHTML(c.error)}</div>`;
-  if (!c.items || c.items.length === 0) return `<div class="caption">아직 ${escapeHTML(CONN_KINDS.find(k=>k.id===c.kind)?.label||"")} 목록이 비어 있습니다.</div>`;
+  if (c.loading && !c.items) return skeletonRows(2);
+  if (c.error) return stateBlock({ ic: "friend", kind: "error", title: "목록을 불러오지 못했어요", desc: escapeHTML(c.error), compact: true });
+  if (!c.items || c.items.length === 0) return stateBlock({ ic: "friend", title: `아직 ${escapeHTML(CONN_KINDS.find(k=>k.id===c.kind)?.label||"")} 목록이 비어 있어요`, compact: true });
   return c.items.map(u => renderUserRow(u, { includeBlock: true })).join("");
 }
 export function renderBlocksListHtml() {
   const b = state.social.blocks;
-  if (b.loading && !b.items) return `<div class="caption">불러오는 중…</div>`;
-  if (b.error) return `<div class="caption" style="color:var(--warn)">로드 실패: ${escapeHTML(b.error)}</div>`;
-  if (!b.items || b.items.length === 0) return `<div class="caption">차단한 사용자가 없습니다.</div>`;
+  if (b.loading && !b.items) return skeletonRows(2);
+  if (b.error) return stateBlock({ ic: "block", kind: "error", title: "차단 목록을 불러오지 못했어요", desc: escapeHTML(b.error), compact: true });
+  if (!b.items || b.items.length === 0) return stateBlock({ ic: "block", title: "차단한 사용자가 없어요", compact: true });
   return b.items.map(u => `
-    <div class="row" data-user-row="${escapeHTML(String(u.id))}">
-      <div class="row-tight" style="gap:8px">
-        <span class="avatar">${escapeHTML((u.nickname||"?")[0])}</span>
-        <div>
-          <div style="font-weight:800">${escapeHTML(u.nickname||"")} ${u.team_code?`<span class="pill-k">${escapeHTML(u.team_code)}</span>`:""}</div>
-        </div>
+    <div class="list-row" data-user-row="${escapeHTML(String(u.id))}">
+      <span class="avatar">${escapeHTML((u.nickname||"?")[0])}</span>
+      <div class="main">
+        <div class="name">${escapeHTML(u.nickname||"")} ${u.team_code?`<span class="pill-k">${escapeHTML(u.team_code)}</span>`:""}</div>
       </div>
       <button class="chip" data-action="social-unblock" data-value="${escapeHTML(String(u.id))}" ${state.social.pending[`unblock:${u.id}`]?"disabled":""}>${state.social.pending[`unblock:${u.id}`]?"해제 중":"차단 해제"}</button>
     </div>`).join("");
@@ -739,42 +762,30 @@ export function screen_clubhouse() {
 // even if the live SNS layout changes. The live clubhouse is screen_clubhouse.
 export function screen_clubhouse_capture() {
   const feed = friendsFeed.map(f => `
-    <div class="ticket" style="margin-top:10px">
-      <div class="row-tight" style="gap:10px">
+    <div class="ticket feed-card">
+      <div class="row-tight" style="gap:12px">
         <span class="avatar">${escapeHTML(f.avatar)}</span>
         <div style="flex:1">
-          <div style="font-weight:800">${escapeHTML(f.who)} <span class="pill-k">${escapeHTML(f.team)}</span></div>
+          <div class="feed-name">${escapeHTML(f.who)} <span class="pill-k">${escapeHTML(f.team)}</span></div>
           <div class="caption">${escapeHTML(f.chip)}</div>
         </div>
       </div>
-      <div style="margin-top:8px;font-size:13px;color:var(--ink-2)">${escapeHTML(f.msg)}</div>
+      <div class="feed-memo">${escapeHTML(f.msg)}</div>
     </div>`).join("");
 
   const crewCards = crews.map(c => `
-    <div class="ticket" data-nav="crew-chat" style="margin-top:10px;cursor:pointer">
-      <div class="row" style="padding:0">
-        <div class="row-tight">
-          <span class="avatar">${escapeHTML(c.name[0])}</span>
-          <div>
-            <div style="font-weight:800">${escapeHTML(c.name)}</div>
-            <div class="caption">멤버 ${c.members}명 · ${escapeHTML(c.badge)}</div>
-          </div>
+    <div class="ticket feed-card" data-nav="crew-chat" style="cursor:pointer">
+      <div class="list-row" style="min-height:0;padding:0">
+        <span class="avatar">${escapeHTML(c.name[0])}</span>
+        <div class="main">
+          <div class="name">${escapeHTML(c.name)}</div>
+          <div class="caption">멤버 ${c.members}명 · ${escapeHTML(c.badge)}</div>
         </div>
-        ${icon.chevron}
+        <span style="color:var(--mute)">${icon.chevron}</span>
       </div>
     </div>`).join("");
 
-  const top5 = rankings.winrate.slice(0, 5).map((r, i) => `
-    <div class="row">
-      <div class="row-tight">
-        <span style="width:22px;text-align:center;font-weight:800;color:var(--forest)">${i+1}</span>
-        <span class="pill-k">${escapeHTML(r.team)}</span>
-        <span style="font-weight:700">${escapeHTML(r.nickname)}</span>
-        ${r.me ? `<span class="badge-preview">나</span>` : ""}
-      </div>
-      <div style="font-weight:800;color:var(--forest)">${r.value.toFixed(1)}%
-        <span class="caption">N=${r.n}</span></div>
-    </div>`).join("");
+  const top5 = rankings.winrate.slice(0, 5).map((r, i) => rankRow(r, i, `${r.value.toFixed(1)}%`, `${r.n}경기`)).join("");
 
   return `${statusbar()}${appbar()}
   <div class="content">
@@ -787,30 +798,30 @@ export function screen_clubhouse_capture() {
     </div>
 
     <div data-pane="feed">
-      <h2 class="section">같은 경기 본 친구 <span class="badge-virtual">샘플</span></h2>
+      ${sectionHead("friend", "같은 경기 본 친구", '<span class="badge-virtual">샘플</span>')}
       ${feed}
     </div>
 
     <div data-pane="friend" hidden>
-      <h2 class="section">친구 찾기</h2>
-      <div class="ticket">
+      ${sectionHead("search", "친구 찾기")}
+      <div class="ticket flush-table">
         <div class="form-row" style="margin:0">
-          <label>닉네임</label>
-          <input id="friend-search" placeholder="닉네임으로 검색" />
-          <div class="hint" id="friend-search-result">10대 보호: 1:1 DM 없음, 좌석은 기본 비공개입니다.</div>
+          <label for="friend-search">닉네임</label>
+          <div class="search-field">${icon.search}<input id="friend-search" type="search" placeholder="예: 문득야구" /></div>
+          <div class="hint" id="friend-search-result">10대 보호를 위해 1:1 DM은 없고, 좌석은 기본으로 비공개예요.</div>
         </div>
       </div>
     </div>
 
     <div data-pane="crew" hidden>
-      <h2 class="section">내 크루</h2>
+      ${sectionHead("club", "내 크루")}
       ${crewCards}
     </div>
 
     <div data-pane="rank" hidden>
-      <h2 class="section">랭킹 미리보기 <span class="caption">승률 · N≥10</span></h2>
-      <div class="ticket">${top5}</div>
-      <button class="cta-ghost" data-nav="ranking" style="margin-top:10px;width:100%">전체 랭킹 보기</button>
+      ${sectionHead("rank", "랭킹 미리보기", '<span class="caption">승률 · 10경기 이상</span>')}
+      <div class="ticket flush-table">${top5}</div>
+      <button class="cta-ghost" data-nav="ranking" style="margin-top:12px;width:100%">전체 랭킹 보기${icon.chevron}</button>
     </div>
 
     <div class="note" style="margin-top:14px">
@@ -822,40 +833,28 @@ export function screen_clubhouse_capture() {
 
 function renderCrewPreviewPane() {
   const crewCards = crews.map(c => `
-    <div class="ticket" style="margin-top:10px">
-      <div class="row" style="padding:0">
-        <div class="row-tight">
-          <span class="avatar">${escapeHTML(c.name[0])}</span>
-          <div>
-            <div style="font-weight:800">${escapeHTML(c.name)}</div>
-            <div class="caption">샘플 · 멤버 ${c.members}명 · ${escapeHTML(c.badge)}</div>
-          </div>
+    <div class="ticket feed-card">
+      <div class="list-row" style="min-height:0;padding:0">
+        <span class="avatar">${escapeHTML(c.name[0])}</span>
+        <div class="main">
+          <div class="name">${escapeHTML(c.name)}</div>
+          <div class="caption">샘플 · 멤버 ${c.members}명 · ${escapeHTML(c.badge)}</div>
         </div>
       </div>
     </div>`).join("");
   return `
-    <h2 class="section">크루 <span class="badge-preview">아직 미구현</span></h2>
-    <div class="note">크루(그룹 채팅/멤버십)는 이번 SNS 1차 범위에 포함되지 않았습니다. 아래 카드는 디자인 미리보기용 샘플이며 실제 멤버·메시지가 아닙니다.</div>
+    ${sectionHead("club", "크루", '<span class="badge-preview">준비 중</span>')}
+    <div class="note">크루(그룹 채팅·멤버십)는 이번 1차 버전에 들어 있지 않아요. 아래 카드는 디자인 미리보기용 샘플이고, 실제 멤버나 메시지가 아니에요.</div>
     ${crewCards}`;
 }
 
 function renderRankPreviewPane() {
-  const top5 = rankings.winrate.slice(0, 5).map((r, i) => `
-    <div class="row">
-      <div class="row-tight">
-        <span style="width:22px;text-align:center;font-weight:800;color:var(--forest)">${i+1}</span>
-        <span class="pill-k">${escapeHTML(r.team)}</span>
-        <span style="font-weight:700">${escapeHTML(r.nickname)}</span>
-        ${r.me ? `<span class="badge-preview">나</span>` : ""}
-      </div>
-      <div style="font-weight:800;color:var(--forest)">${r.value.toFixed(1)}%
-        <span class="caption">N=${r.n}</span></div>
-    </div>`).join("");
+  const fs = state.followingStats.items;
   return `
-    <h2 class="section">랭킹 미리보기 <span class="badge-preview">샘플</span></h2>
-    <div class="note">아래 수치는 서버 샘플이며, 다른 사용자의 비공개 통계는 포함되지 않습니다.</div>
-    <div class="ticket" style="margin-top:8px">${top5}</div>
-    <button class="cta-ghost" data-nav="ranking" style="margin-top:10px;width:100%">전체 랭킹 보기</button>`;
+    ${sectionHead("rank", "랭킹")}
+    <div class="note">친구 랭킹과 크루 랭킹을 따로 볼 수 있어요. 나와 연결된 사람만 나와요.</div>
+    ${fs && fs.length ? `<div class="caption" style="margin-top:10px">팔로우한 친구 ${fs.length}명과 비교해요.</div>` : ""}
+    <button class="cta-ghost" data-nav="ranking" style="margin-top:12px;width:100%">친구·크루 랭킹 보기${icon.chevron}</button>`;
 }
 
 // ---------------------------------------------------------------- 04 discovery
@@ -863,47 +862,43 @@ export function screen_discovery() {
   const chips = ["전체","광주","잠실","인천","수원","고척"].map((s,i) =>
     `<button class="chip ${i===0?"on":""}" data-action="disc-chip" data-value="${s}">${escapeHTML(s)}</button>`).join("");
   const top = players.slice(0, 4).map(p => `
-    <div class="row">
-      <div class="row-tight" style="gap:10px">
-        <div class="jersey" style="background:${teamColor[p.team] || "#153E35"}">${p.num}</div>
-        <div>
-          <div style="font-weight:800">${escapeHTML(p.name)} <span class="pill-k">${escapeHTML(p.team)}</span></div>
-          <div class="caption">${escapeHTML(p.role)} · 내가 본 ${p.seen}경기</div>
-        </div>
+    <div class="list-row">
+      <div class="jersey" style="background:${teamColor[p.team] || "#153E35"}">${p.num}</div>
+      <div class="main">
+        <div class="name">${escapeHTML(p.name)} <span class="pill-k">${escapeHTML(p.team)}</span></div>
+        <div class="caption" style="margin-top:2px">${escapeHTML(p.role)} · 내가 본 ${p.seen}경기</div>
       </div>
-      <button class="chip" data-nav="player-detail">상세</button>
+      <button class="chip icon-chip" data-nav="player-detail" aria-label="${escapeHTML(p.name)} 상세 보기"><span>상세</span>${icon.chevron}</button>
     </div>`).join("");
   return `${statusbar()}${appbar()}
   <div class="content">
     <h1 class="page-title">선수탐색</h1>
-    <div class="caption">내가 본 경기 기준 · <span class="badge-preview">2차 미리보기</span> · <span class="badge-sample">샘플</span></div>
+    <div class="caption page-sub"><span>내가 본 경기 기준</span><span class="badge-preview">2차 미리보기</span><span class="badge-sample">샘플</span></div>
 
-    <h2 class="section">내 승리의 주역</h2>
-    <div class="segments" id="seg-disc" style="margin-bottom:10px">
+    ${sectionHead("trend", "내 승리의 주역")}
+    <div class="segments" id="seg-disc" style="margin-bottom:12px">
       <button class="active" data-seg="hr">홈런</button>
       <button data-seg="active">간이 활약</button>
     </div>
 
-    <div class="chips" style="margin-bottom:10px">${chips}</div>
+    <div class="chips" style="margin-bottom:12px">${chips}</div>
 
-    <div class="ticket">${top}</div>
+    <div class="ticket flush-table">${top}</div>
 
-    <h2 class="section">유사 선수 추천 <span class="badge-preview">3차 미리보기</span></h2>
-    <div class="ticket" style="opacity:.82">
-      <div class="row" style="padding:0">
-        <div class="row-tight">
-          <span style="width:36px;height:36px;border-radius:12px;background:#E9E3CD;display:inline-flex;align-items:center;justify-content:center;color:var(--mute);flex:none">${icon.lock}</span>
-          <div>
-            <div style="font-weight:800">유사 선수 추천</div>
-            <div class="caption">데이터 검증 후 공개 예정</div>
-          </div>
+    ${sectionHead("disc", "유사 선수 추천", '<span class="badge-preview">3차 미리보기</span>')}
+    <div class="ticket">
+      <div class="locked-row">
+        <span class="locked-ic">${icon.lock}</span>
+        <div>
+          <div style="font-weight:800">유사 선수 추천</div>
+          <div class="caption">데이터를 검증한 뒤 공개할 예정이에요.</div>
         </div>
       </div>
     </div>
 
-    <div class="note" style="margin-top:14px">
-      표기된 활약 수치는 가상의 간이 지표이며 <b>WPA가 아닙니다</b>.
-      선수 얼굴·실제 유니폼은 사용하지 않으며 등번호+가상 이름으로 식별합니다.
+    <div class="note" style="margin-top:16px">
+      활약 수치는 가상의 간이 지표이고 <b>WPA가 아니에요</b>.
+      선수 얼굴과 실제 유니폼은 쓰지 않고, 등번호와 가상 이름으로만 구분해요.
     </div>
   </div>
   ${tabbar("discovery")}${homeIndicator()}`;
@@ -934,8 +929,7 @@ export function screen_my() {
     <div class="ticket notch">
       <div class="row" style="padding:0">
         <div class="row-tight" style="gap:12px">
-          <img src="${BRAND_IMG}" alt="마스코트 컨셉"
-               style="width:64px;height:64px;border-radius:16px;object-fit:cover;object-position:left top;border:1px solid var(--line);flex:none"/>
+          ${characterImg(selectedTeam, "default", 72, "border-radius:18px;background:var(--card);border:1px solid var(--line);flex:none")}
           <div>
             <div style="font-weight:900;font-size:17px">${escapeHTML(user.nickname)}</div>
             <div class="caption">${escapeHTML(user.team_name || profile.team_name)} · ${escapeHTML(levelLabel)}</div>
@@ -944,19 +938,19 @@ export function screen_my() {
         </div>
       </div>
       <div class="caption" style="margin-top:8px">
-        위 이미지는 <b>캐릭터 디자인 미리보기</b>예요.
+        내 응원 캐릭터 <b>${escapeHTML(CHARACTER_NAME[selectedTeam] || "")}</b> · 응원팀을 바꾸면 캐릭터도 바뀌어요.
       </div>
     </div>
 
     ${renderMyInsights()}
 
-    <h2 class="section">구장 정복 패스포트 <span class="badge-sample">샘플</span></h2>
+    ${sectionHead("passport", "구장 정복 패스포트", '<span class="badge-sample">샘플</span>')}
     <div class="stamp-grid">
-      ${stamps.map(sid => `<div class="stamp ${owned.has(sid) ? "on" : ""}">${escapeHTML(stadiumsMap[sid] || sid)}</div>`).join("")}
+      ${stamps.map(sid => `<div class="stamp ${owned.has(sid) ? "on" : ""}" aria-label="${escapeHTML(stadiumsMap[sid] || sid)} ${owned.has(sid) ? "방문함" : "미방문"}">${owned.has(sid) ? `<span class="stamp-check">${icon.shield}</span>` : ""}${escapeHTML(stadiumsMap[sid] || sid)}</div>`).join("")}
     </div>
-    <div class="caption" style="margin-top:6px">실제 KBO 사용 9개 홈구장 기준 (LG/두산 잠실 공유) · 방문 ${stadiumCount}곳</div>
+    <div class="caption" style="margin-top:8px">KBO 9개 홈구장 기준이에요 (LG·두산은 잠실 공유) · 방문 ${stadiumCount}곳</div>
 
-    <h2 class="section">설정</h2>
+    ${sectionHead("", "설정")}
     <div class="ticket">
       <div class="form-row">
         <label>응원팀</label>
@@ -968,9 +962,9 @@ export function screen_my() {
       <div class="form-row">
         <label>기본 공개범위</label>
         <select id="my-privacy">
-          <option value="friends" ${selectedPrivacy==="friends"?"selected":""}>friends (기본 · 10대 안전)</option>
-          <option value="private" ${selectedPrivacy==="private"?"selected":""}>private</option>
-          <option value="public" ${selectedPrivacy==="public"?"selected":""}>public</option>
+          <option value="friends" ${selectedPrivacy==="friends"?"selected":""}>친구 공개 (기본 · 10대 안전)</option>
+          <option value="private" ${selectedPrivacy==="private"?"selected":""}>나만 보기</option>
+          <option value="public" ${selectedPrivacy==="public"?"selected":""}>전체 공개</option>
         </select>
       </div>
       <div class="row">
@@ -1015,52 +1009,58 @@ export function screen_record() {
   return `${statusbar()}
   ${backbar(f.editing_id ? "기록 수정" : "직관 기록하기", "calendar")}
   <div class="content no-nav">
-    <div class="caption"><span class="badge-sample">미리보기</span> · 2026 시즌 · 나의 직관 기록</div>
+    <div class="caption form-intro"><span class="badge-sample">미리보기</span><span>2026 시즌 · 나의 직관 기록</span></div>
 
-    <div class="form-row">
-      <label>날짜</label>
-      <input id="rec-date" type="date" value="${escapeHTML(f.date)}" min="2026-03-01" max="2026-11-30"/>
+    <div class="form-card">
+      <div class="form-row">
+        <label for="rec-date">${icon.calendarDay}날짜</label>
+        <input id="rec-date" type="date" value="${escapeHTML(f.date)}" min="2026-03-01" max="2026-11-30"/>
+      </div>
+
+      <div class="form-row">
+        <label for="rec-game">${icon.stitch}경기</label>
+        <select id="rec-game">${gameOpts}</select>
+        <div class="hint">선택한 날짜의 KBO 경기만 보여요. 더블헤더는 DH1·DH2로 나눠 표시해요.</div>
+      </div>
+
+      <div class="form-row">
+        <label for="rec-cheer">${icon.jersey}응원팀</label>
+        <select id="rec-cheer">${cheerOpts}</select>
+        <div class="hint">이 경기에 나선 두 팀 중에서 고를 수 있어요.</div>
+      </div>
     </div>
 
-    <div class="form-row">
-      <label>경기</label>
-      <select id="rec-game">${gameOpts}</select>
-      <div class="hint">날짜 선택 후 해당 일자의 KBO 경기만 노출됩니다. 더블헤더는 DH1/DH2로 분리.</div>
+    <div class="form-card">
+      <div class="form-row">
+        <label for="rec-seat">${icon.seat}좌석</label>
+        <input id="rec-seat" placeholder="예: 3루 내야 305블록" value="${escapeHTML(f.seat)}"/>
+        <label class="check-row">
+          <input id="rec-seatprivate" type="checkbox" ${f.seat_private?"checked":""}/> 좌석 비공개 (기본)
+        </label>
+      </div>
+
+      <div class="form-row">
+        <label for="rec-memo">${icon.memo}메모</label>
+        <textarea id="rec-memo" placeholder="오늘의 직관을 한 줄로 남겨 보세요">${escapeHTML(f.memo)}</textarea>
+        <div class="hint">최대 500자</div>
+      </div>
+
+      <div class="form-row">
+        <label for="rec-privacy">${icon.eye}공개범위</label>
+        <select id="rec-privacy">
+          <option value="friends" ${f.privacy==="friends"?"selected":""}>친구 공개 (권장)</option>
+          <option value="private" ${f.privacy==="private"?"selected":""}>나만 보기</option>
+          <option value="public" ${f.privacy==="public"?"selected":""}>전체 공개</option>
+        </select>
+      </div>
     </div>
 
-    <div class="form-row">
-      <label>응원팀</label>
-      <select id="rec-cheer">${cheerOpts}</select>
-      <div class="hint">참가팀 중에서만 선택 가능합니다.</div>
-    </div>
-
-    <div class="form-row">
-      <label>좌석</label>
-      <input id="rec-seat" placeholder="예: 3루 내야 305블록" value="${escapeHTML(f.seat)}"/>
-      <label style="display:flex;gap:6px;align-items:center;font-weight:600;color:var(--ink-2)">
-        <input id="rec-seatprivate" type="checkbox" ${f.seat_private?"checked":""}/> 좌석 비공개 (기본)
-      </label>
-    </div>
-
-    <div class="form-row">
-      <label>메모</label>
-      <textarea id="rec-memo" placeholder="오늘의 직관을 한 줄로 남겨보세요">${escapeHTML(f.memo)}</textarea>
-      <div class="hint">최대 500자</div>
-    </div>
-
-    <div class="form-row">
-      <label>공개범위</label>
-      <select id="rec-privacy">
-        <option value="friends" ${f.privacy==="friends"?"selected":""}>friends (권장)</option>
-        <option value="private" ${f.privacy==="private"?"selected":""}>private</option>
-        <option value="public" ${f.privacy==="public"?"selected":""}>public</option>
-      </select>
-    </div>
-
-    <div class="form-row">
-      <label>사진 첨부 (준비중)</label>
-      <button class="cta-ghost" disabled style="opacity:.7">사진 선택 — 준비중</button>
-      <div class="hint">사진 정보만으로 실제 방문을 보장하지 않아요. 사진 없이도 저장돼요.</div>
+    <div class="form-card">
+      <div class="form-row">
+        <label>${icon.camera}사진 첨부 <span class="badge-preview" style="margin-left:2px">준비 중</span></label>
+        <button class="cta-ghost photo-slot" disabled aria-disabled="true">${icon.camera}<span>사진 선택은 다음 버전에서 열려요</span></button>
+        <div class="hint">사진만으로 실제 방문을 보장하지는 않아요. 사진 없이도 저장돼요.</div>
+      </div>
     </div>
 
     <div id="save-msg" class="caption">${escapeHTML(state.recordSaveMsg)}</div>
@@ -1092,12 +1092,12 @@ export function screen_crew_chat() {
   return `${statusbar()}
   ${backbar(`광주본진메이트 · ${crews[0].members}명`, "clubhouse")}
   <div class="content no-nav" id="chat-content">
-    <div class="caption"><span class="badge-sample">샘플 데이터</span> · 내 기기에 저장되는 대화 예시</div>
+    <div class="caption page-sub"><span class="badge-sample">샘플 데이터</span><span>이 기기에만 저장되는 대화 예시예요</span></div>
     <div class="chat-list" id="chat-list">${list}</div>
   </div>
   <div class="composer">
-    <input id="chat-input" placeholder="메시지 보내기" maxlength="300"/>
-    <button id="chat-send">${icon.send}</button>
+    <input id="chat-input" placeholder="메시지 입력" maxlength="300" aria-label="메시지"/>
+    <button id="chat-send" aria-label="메시지 보내기">${icon.send}</button>
   </div>
   ${homeIndicator()}`;
 }
@@ -1105,42 +1105,51 @@ export function screen_crew_chat() {
 // ---------------------------------------------------------------- 08 ranking
 export function screen_ranking() {
   const f = state.rankingFilters;
-  const data = state.rankingData || { entries: rankings[f.metric] || rankings.winrate, sample: true };
-  const list = data.entries.map((r, i) => {
-    const valueStr = f.metric === "winrate" ? `${(+r.value).toFixed(1)}%` : `${r.value}${f.metric==="stadiums" ? "곳" : ""}`;
-    return `<div class="row">
-      <div class="row-tight">
-        <span style="width:22px;text-align:center;font-weight:800;color:var(--forest)">${i+1}</span>
-        <span class="pill-k">${escapeHTML(r.team)}</span>
-        <span style="font-weight:700">${escapeHTML(r.nickname)}</span>
-        ${r.verified ? `<span class="badge-sample" style="background:#CFE7CE;border-color:#A6D0A3">인증</span>` : ""}
-        ${r.me ? `<span class="badge-preview">나</span>` : ""}
-      </div>
-      <div style="font-weight:800;color:var(--forest)">${valueStr}
-        ${f.metric === "winrate" ? `<span class="caption">N=${r.n}</span>` : ""}</div>
-    </div>`;
-  }).join("");
-
-  const seg = (s, label) => `<button class="${f.scope===s?"active":""}" data-action="rank-scope" data-value="${s}">${label}</button>`;
+  const data = state.rankingData;
+  const seg = (sc, label) => `<button class="${f.scope===sc?"active":""}" data-action="rank-scope" data-value="${sc}" aria-pressed="${f.scope===sc}">${label}</button>`;
   const chip = (m, label) => `<button class="chip ${f.metric===m?"on":""}" data-action="rank-metric" data-value="${m}">${label}</button>`;
+  const valueOf = (e) => f.metric === "winrate"
+    ? (e.winrate_n ? e.winrate_pct : "—")
+    : f.metric === "count" ? `${e.games}경기` : `${e.stadiums}곳`;
+  const subOf = (e) => f.metric === "winrate" ? `${e.wins}승 ${e.losses}패` : "";
+
+  let body;
+  if (f.scope === "crew") {
+    const cl = state.crewList;
+    if (cl === null) body = stateBlock({ ic: "rank", title: "크루 정보를 불러오는 중", compact: true });
+    else if (cl === "off") body = stateBlock({ ic: "rank", title: "크루 랭킹은 크루 기능과 함께 열려요", desc: "1차 테스트본에는 크루 만들기·초대가 아직 포함되지 않았어요.", compact: true });
+    else if (!cl.length) body = stateBlock({ ic: "rank", title: "아직 속한 크루가 없어요", desc: "크루에 들어가면 크루원끼리 순위를 볼 수 있어요.", compact: true });
+    else {
+      const crewChips = cl.map(c => `<button class="chip ${f.crew_id===c.id?"on":""}" data-action="rank-crew" data-value="${c.id}">${escapeHTML(c.name)}</button>`).join("");
+      const rows = !data ? stateBlock({ ic: "rank", title: "불러오는 중", compact: true })
+        : (data.items || []).map((e, i) => rankRow(
+            { nickname: e.user.nickname, team: e.user.team_code, me: e.me },
+            e.rank ? e.rank - 1 : i, valueOf(e), e.rank ? subOf(e) : "승률 순위 대상 아님")).join("")
+          || stateBlock({ ic: "rank", title: "크루원 기록이 없어요", compact: true });
+      body = `<div class="chips" style="margin-bottom:8px">${crewChips}</div><div class="ticket flush-table">${rows}</div>`;
+    }
+  } else {
+    const rows = !data ? stateBlock({ ic: "rank", title: "불러오는 중", compact: true })
+      : (data.items || []).map(e => rankRow(
+          { nickname: e.nickname, team: e.team_code, me: e.me },
+          e.rank - 1, f.metric === "winrate" && !e.winrate_n ? "—" : e.value,
+          f.metric === "winrate" ? `${e.wins}승 ${e.losses}패` : "")).join("");
+    const lonely = data && data.items && data.items.length <= 1;
+    body = `<div class="ticket flush-table">${rows}</div>
+      ${lonely ? `<div class="caption" style="margin-top:8px">친구 탭에서 친구를 팔로우하면 함께 순위가 매겨져요.</div>` : ""}`;
+  }
 
   return `${statusbar()}
   ${backbar("랭킹", "clubhouse")}
   <div class="content no-nav flush">
-    <div class="caption"><span class="badge-sample">샘플 데이터</span> · 본인만 실제 통계가 표시됩니다</div>
-    <div class="segments" style="margin:8px 0">
-      ${seg("friends","친구")}${seg("team","팀")}${seg("all","전체")}
+    <div class="segments" style="margin:12px 0">${seg("friends","친구 랭킹")}${seg("crew","크루 랭킹")}</div>
+    <div class="chips" style="margin-bottom:8px">
+      ${chip("winrate","승률")}${chip("count","직관 횟수")}${chip("stadiums","구장정복")}
     </div>
-    <div class="chips" style="margin-bottom:10px">
-      ${chip("winrate","승률")}${chip("count","횟수")}${chip("stadiums","구장정복")}
-      <button class="chip ${f.verified_only?"on":""}" data-action="rank-verified">인증만 보기</button>
-    </div>
-    <div class="caption">${f.metric==="winrate"?"승률 랭킹 자격: 결정경기(승+패) 10회 이상 · 무/취소/연기 제외":""}</div>
-
-    <div class="ticket" style="margin-top:8px">${list || `<div class="caption">조건에 맞는 항목이 없습니다.</div>`}</div>
-
-    <div class="note" style="margin-top:14px">
-      엔트리는 서버 측 가상 샘플입니다. 실제 다른 사용자의 비공개 통계는 포함되지 않습니다.
+    <div style="margin-top:4px">${body}</div>
+    <div class="note" style="margin-top:16px">
+      ${f.scope === "crew" ? "크루원 중 내가 볼 수 있는 기록만으로 계산해요." : "나와 내가 팔로우한 친구만, 내가 볼 수 있는 기록으로 계산해요."}
+      무승부·취소·연기는 승률 분모에서 빼요.
     </div>
   </div>
   ${homeIndicator()}`;
@@ -1153,8 +1162,8 @@ export function screen_player_detail() {
   ${backbar("선수 상세", "discovery")}
   <div class="content no-nav flush">
     <div class="caption"><span class="badge-virtual">샘플(가상 선수)</span></div>
-    <div class="ticket">
-      <div class="row-tight" style="gap:12px">
+    <div class="ticket" style="margin-top:12px">
+      <div class="row-tight" style="gap:14px">
         <div class="jersey" style="background:${teamColor[p.team]}">${p.num}</div>
         <div>
           <div style="font-weight:900;font-size:18px">${escapeHTML(p.name)}</div>
@@ -1163,34 +1172,34 @@ export function screen_player_detail() {
       </div>
     </div>
 
-    <h2 class="section">시즌 기록 (가상)</h2>
-    <div class="ticket">
-      <div class="row"><div>타율</div><div style="font-weight:800">.302</div></div>
-      <div class="row"><div>홈런</div><div style="font-weight:800">18</div></div>
-      <div class="row"><div>타점</div><div style="font-weight:800">74</div></div>
+    ${sectionHead("bat", "시즌 기록 (가상)")}
+    <div class="ticket flush-table">
+      <div class="kv-row"><div>타율</div><div class="v">.302</div></div>
+      <div class="kv-row"><div>홈런</div><div class="v">18</div></div>
+      <div class="kv-row"><div>타점</div><div class="v">74</div></div>
     </div>
 
-    <h2 class="section">구장별 기록</h2>
-    <div class="ticket">
-      <div class="row"><div>광주</div><div style="font-weight:800">.318 (N=42)</div></div>
-      <div class="row"><div>잠실</div><div style="font-weight:800">.277 (N=18)</div></div>
-      <div class="row"><div>고척</div><div class="caption">표본 부족 (N=6)</div></div>
+    ${sectionHead("stadium", "구장별 기록")}
+    <div class="ticket flush-table">
+      <div class="kv-row"><div>광주</div><div class="v">.318 <span class="caption">· N=42</span></div></div>
+      <div class="kv-row"><div>잠실</div><div class="v">.277 <span class="caption">· N=18</span></div></div>
+      <div class="kv-row"><div>고척</div><div class="caption">표본이 적어요 (N=6)</div></div>
     </div>
 
-    <h2 class="section">내가 본 ${p.seen}경기</h2>
-    <div class="ticket">
-      <div class="row"><div>안타</div><div style="font-weight:800">${p.hits}</div></div>
-      <div class="row"><div>홈런</div><div style="font-weight:800">${p.hr}</div></div>
-      <div class="caption" style="margin-top:6px">내가 본 경기만 집계. 소표본 주의.</div>
+    ${sectionHead("ticket", `내가 본 ${p.seen}경기`)}
+    <div class="ticket flush-table">
+      <div class="kv-row"><div>안타</div><div class="v">${p.hits}</div></div>
+      <div class="kv-row"><div>홈런</div><div class="v">${p.hr}</div></div>
+      <div class="caption" style="margin-top:8px">내가 본 경기만 셌어요. 표본이 작으니 참고만 해 주세요.</div>
     </div>
 
-    <h2 class="section">유사 선수 <span class="badge-preview">3차 미리보기</span></h2>
-    <div class="ticket" style="opacity:.82">
-      <div class="row-tight" style="gap:10px">
-        <span style="width:36px;height:36px;border-radius:12px;background:#E9E3CD;display:inline-flex;align-items:center;justify-content:center;color:var(--mute);flex:none">${icon.lock}</span>
+    ${sectionHead("disc", "유사 선수", '<span class="badge-preview">3차 미리보기</span>')}
+    <div class="ticket">
+      <div class="locked-row">
+        <span class="locked-ic">${icon.lock}</span>
         <div>
-          <div style="font-weight:800">데이터 검증 후 공개</div>
-          <div class="caption">유사도는 확률이 아닙니다.</div>
+          <div style="font-weight:800">데이터를 검증한 뒤 공개해요</div>
+          <div class="caption">유사도는 확률이 아니에요.</div>
         </div>
       </div>
     </div>
@@ -1203,34 +1212,32 @@ export function screen_official_clips() {
   const chips = ["전체","우리팀","광주","잠실","인천"].map((c,i) =>
     `<button class="chip ${i<2?"on":""}" data-action="clip-chip" data-value="${escapeHTML(c)}">${escapeHTML(c)}</button>`).join("");
   const list = officialClips.map(c => `
-    <div class="ticket" style="margin-top:10px">
-      <div class="row-tight" style="gap:12px">
-        <div style="width:72px;height:72px;border-radius:12px;background:var(--forest);color:#fff;display:inline-flex;align-items:center;justify-content:center;flex:none">
-          ${icon.clip}
-        </div>
-        <div style="flex:1">
-          <div style="font-weight:800">${escapeHTML(c.title)}</div>
-          <div class="caption">${escapeHTML(c.source)} · ${escapeHTML(c.team)} · ${escapeHTML(c.duration)}</div>
+    <div class="ticket feed-card">
+      <div class="row-tight" style="gap:14px;align-items:flex-start">
+        <div class="clip-row-thumb">${icon.clip}</div>
+        <div style="flex:1;min-width:0">
+          <div style="font-weight:800;line-height:1.4">${escapeHTML(c.title)}</div>
+          <div class="caption" style="margin-top:2px">${escapeHTML(c.source)} · ${escapeHTML(c.team)} · ${escapeHTML(c.duration)}</div>
           <div class="caption" style="margin-top:2px">${escapeHTML(c.note)}</div>
         </div>
       </div>
-      <div style="margin-top:8px;display:flex;gap:8px">
-        <button class="cta-ghost" style="flex:1" disabled>외부 공식 채널 열기 — 미연결</button>
+      <div style="margin-top:12px;display:flex;gap:8px">
+        <button class="cta-ghost" style="flex:1" disabled>${icon.external}공식 채널 링크 준비 중</button>
       </div>
     </div>`).join("");
   return `${statusbar()}
   ${backbar("공식 클립", "home")}
   <div class="content no-nav flush">
-    <div class="caption"><span class="badge-sample">샘플 영상</span> · 공식 채널의 야구 이야기</div>
-    <div class="form-row" style="margin-top:8px">
-      <label>검색</label>
-      <input id="clip-search" placeholder="제목·선수·팀"/>
+    <div class="caption page-sub"><span class="badge-sample">샘플 영상</span><span>공식 채널의 야구 이야기</span></div>
+    <div class="form-row" style="margin-top:12px">
+      <label for="clip-search">검색</label>
+      <div class="search-field">${icon.search}<input id="clip-search" type="search" placeholder="예: 끝내기, KIA"/></div>
       <div class="hint" id="clip-search-result"></div>
     </div>
     <div class="chips" style="margin-bottom:6px">${chips}</div>
     <div id="clip-list">${list}</div>
-    <div class="note" style="margin-top:14px">
-      공식 채널 URL이 확인되지 않은 항목은 "미연결"로 표기합니다. 섬네일·영상 다운로드는 하지 않습니다.
+    <div class="note" style="margin-top:16px">
+      공식 채널 주소를 확인하지 못한 항목은 링크를 열 수 없게 표시해요. 썸네일과 영상은 내려받지 않아요.
     </div>
   </div>
   ${homeIndicator()}`;
@@ -1242,52 +1249,54 @@ export function screen_verification() {
   ${backbar("인증 상세", "home")}
   <div class="content no-nav flush">
     <h1 class="page-title">인증 방법</h1>
-    <div class="caption"><span class="badge-sample">샘플</span> · 인증은 기록 저장의 필수 조건이 아닙니다.</div>
+    <div class="caption page-sub"><span class="badge-sample">샘플</span><span>인증하지 않아도 기록은 저장돼요.</span></div>
+
+    <div class="ticket" style="margin-top:16px">
+      <div class="method-card">
+        <span class="mi">${icon.stadium}</span>
+        <div style="min-width:0">
+          <div class="mt">현장 인증</div>
+          <div class="caption">경기 당일 구장 근처에서 체크인해요</div>
+        </div>
+        <span class="mbadge result-tag result-C">시즌 종료로 닫힘</span>
+      </div>
+    </div>
 
     <div class="ticket" style="margin-top:12px">
-      <div class="row" style="padding:0">
-        <div>
-          <div style="font-weight:800">현장 인증 (onsite)</div>
-          <div class="caption">경기 당일 구장 근처에서 체크인</div>
+      <div class="method-card">
+        <span class="mi">${icon.camera}</span>
+        <div style="min-width:0">
+          <div class="mt">사진 인증</div>
+          <div class="caption">사진의 시간·위치 정보(EXIF)는 참고용이고 방문 증명은 아니에요</div>
         </div>
-        <span class="result-tag result-C">2026 회고 비활성</span>
+        <span class="mbadge result-tag result-W">샘플 배지</span>
       </div>
     </div>
 
-    <div class="ticket" style="margin-top:10px">
-      <div class="row" style="padding:0">
-        <div>
-          <div style="font-weight:800">사진 인증 (photo)</div>
-          <div class="caption">EXIF 시간·위치는 보조 신호이며 보장된 증명이 아닙니다</div>
+    <div class="ticket" style="margin-top:12px">
+      <div class="method-card">
+        <span class="mi">${icon.shield}</span>
+        <div style="min-width:0">
+          <div class="mt">인증 없음</div>
+          <div class="caption">인증이 없어도 기록은 똑같이 저장되고 보여요</div>
         </div>
-        <span class="result-tag result-W">샘플 뱃지</span>
       </div>
     </div>
 
-    <div class="ticket" style="margin-top:10px">
-      <div class="row" style="padding:0">
-        <div>
-          <div style="font-weight:800">인증 없음 (none)</div>
-          <div class="caption">인증이 없어도 기록은 정상 저장·조회됩니다</div>
-        </div>
-        <span style="color:var(--mute)">${icon.shield}</span>
-      </div>
-    </div>
-
-    <h2 class="section">현재 기록의 인증 상태</h2>
+    ${sectionHead("ticket", "이 기록의 인증 상태")}
     <div class="ticket">
       <div class="row" style="padding:0">
-        <div>2026-09-26 · SSG 4 : 8 KIA</div>
+        <div style="font-weight:700">2026-09-26 · SSG 4 : 8 KIA</div>
         <span class="result-tag result-W">사진(샘플)</span>
       </div>
-      <div class="caption" style="margin-top:6px">
-        2026 시즌 돌아보기 모드라 현장 체크인은 지금은 열려있지 않아요.
-        사진 정보만으로 실제 방문을 보장하지 않아요. 인증 없이도 기록은 저장돼요.
+      <div class="caption" style="margin-top:8px;line-height:1.55">
+        2026 시즌 돌아보기 모드라 지금은 현장 체크인을 열지 않았어요.
+        사진 정보만으로는 실제 방문을 보장하지 않아요. 인증 없이도 기록은 저장돼요.
       </div>
     </div>
 
-    <div class="note" style="margin-top:14px">
-      EXIF 미보장·중복 사진 유죄 판정 없음. 샘플 뱃지는 UI 예시용입니다.
+    <div class="note" style="margin-top:16px">
+      EXIF는 항상 남아 있지 않고, 같은 사진이 여러 번 올라와도 부정으로 판정하지 않아요. 샘플 배지는 화면 예시예요.
     </div>
   </div>
   ${homeIndicator()}`;
@@ -1312,22 +1321,25 @@ export function screen_onboarding() {
       </div>
     </div>
 
-    <h2 class="section">가입 <span class="badge-sample">샘플 데모</span></h2>
+    ${sectionHead("my", "가입", '<span class="badge-sample">샘플 데모</span>')}
+    <div class="form-card">
     <div class="form-row">
-      <label>닉네임</label>
-      <input id="ob-nickname" placeholder="2~16자" value="새이닝메이트"/>
+      <label for="ob-nickname">닉네임</label>
+      <input id="ob-nickname" placeholder="예: 광주직관러" value="새이닝메이트"/>
+      <div class="hint">2~16자로 지어 주세요.</div>
     </div>
     <div class="form-row">
-      <label>생년월일 (연·월·일)</label>
+      <label for="ob-birth">생년월일</label>
       <input id="ob-birth" type="date" value="2000-04-10" min="1900-01-01" max="2026-11-25"/>
-      <div class="hint">만 14세 이상만 가입 가능. 로컬 가입은 본인·연령 인증이 아닙니다.</div>
+      <div class="hint">만 14세 이상만 가입할 수 있어요. 로컬 가입은 본인·연령 인증이 아니에요.</div>
     </div>
     <div class="form-row">
-      <label>응원팀</label>
+      <label for="ob-team">응원팀</label>
       <select id="ob-team">${teamOpts}</select>
     </div>
-    <div class="caption">
-      10대 사용자는 기본 공개범위가 <b>friends</b>로, 좌석이 비공개로 설정됩니다. 1:1 DM은 제공되지 않습니다.
+    </div>
+    <div class="caption" style="line-height:1.55">
+      10대 사용자는 공개범위가 <b>친구 공개</b>, 좌석이 <b>비공개</b>로 시작해요. 1:1 DM은 제공하지 않아요.
     </div>
     <div id="ob-msg" class="caption" style="margin-top:6px;color:var(--warn)">${escapeHTML(state.signupMessage)}</div>
   </div>

@@ -22,7 +22,7 @@ List: {items:[...], next_cursor:null|string}. 오류는 기존 FastAPI detail.
 - PUT /v1/social/follows/{user_id}: 팔로우, User 반환. 자기 자신/차단·접근 불가 대상 거부. 멱등.
 - DELETE /v1/social/follows/{user_id}: 언팔로우, 204. 멱등.
 - GET /v1/social/connections?kind=friends|following|followers&limit=20&cursor=: 본인 관계 목록, User List.
-- GET /v1/social/feed?scope=friends|following|all&limit=20&cursor=: 기본 friends, 본인 기록 포함. friends는 맞팔, following은 내가 팔로우한 사람, all은 현재 조회 가능한 사람. 조회 정책을 SQL 단계에서 적용한 후 limit.
+- GET /v1/social/feed?scope=friends|following&limit=20&cursor=: 기본 friends, 본인 기록 포함. friends는 맞팔, following은 내가 팔로우한 사람. (all은 2026-12-06 제거.) 조회 정책을 SQL 단계에서 적용한 후 limit.
 - GET /v1/social/users/{user_id}/attendances?limit=20&cursor=: 단일 정책을 적용한 기록 List.
 - GET /v1/social/attendances/{attendance_id}: 접근 가능한 기록 하나.
 - GET /v1/social/blocks: 본인이 차단한 사용자 최소 목록 {items:[{id,nickname,team_code}],next_cursor:null}.
@@ -44,5 +44,7 @@ FeedItem:
 
 ## 1차 배포 추가 API (2026-12-06)
 
-- GET /v1/social/records/search?scope=me|friends|following|all&author_id=&team=&cheer_team=&stadium_id=&game_id=&date_from=&date_to=&result=W|L|D&q=&limit=&cursor=: 내 기록 + 내가 볼 수 있는 남의 기록 검색. 단일 공개범위 정책을 SQL 단계에서 먼저 적용하므로 필터는 결과를 좁히기만 한다. 숨김/차단/비공개 author_id는 404. FeedItem List.
+- GET /v1/social/records/search?scope=me|friends|following(기본)&author_id=&team=&cheer_team=&stadium_id=&game_id=&date_from=&date_to=&result=W|L|D&q=&limit=&cursor=: 내 기록 + 내가 볼 수 있는 남의 기록 검색. 단일 공개범위 정책을 SQL 단계에서 먼저 적용하므로 필터는 결과를 좁히기만 한다. 숨김/차단/비공개 author_id는 404. FeedItem List.
 - GET /v1/social/following/stats: 내가 팔로우한 사람의 직관 승률. 내가 볼 수 있는 기록만으로 계산(비공개·맞팔 아닌 friends 기록 제외). User + {visible_games,wins,losses,draws,winrate_pct,winrate_n}.
+- GET /v1/social/rankings/friends?metric=winrate|count|stadiums: 나 + 팔로잉, 보이는 기록만.
+- 정책 변경(2026-12-06): 피드·기록 검색의 scope=all(전체 공개) 제거. 연결된 사람 기록만 노출.

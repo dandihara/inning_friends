@@ -1,0 +1,52 @@
+{
+  "KIA": {
+    "slug": "KIA",
+    "name": "범찬",
+    "motif": "호랑이"
+  },
+  "LG": {
+    "slug": "LG",
+    "name": "쌍잎이",
+    "motif": "쌍둥이"
+  },
+  "두산": {
+    "slug": "DOOSAN",
+    "name": "뭉곰",
+    "motif": "곰"
+  },
+  "SSG": {
+    "slug": "SSG",
+    "name": "달탐",
+    "motif": "상륙자·탐험가"
+  },
+  "NC": {
+    "slug": "NC",
+    "name": "쿵쿵",
+    "motif": "공룡"
+  },
+  "롯데": {
+    "slug": "LOTTE",
+    "name": "끼룩",
+    "motif": "갈매기·거인"
+  },
+  "삼성": {
+    "slug": "SAMSUNG",
+    "name": "갈기",
+    "motif": "사자"
+  },
+  "KT": {
+    "slug": "KT",
+    "name": "위찌",
+    "motif": "마법사"
+  },
+  "한화": {
+    "slug": "HANWHA",
+    "name": "날래",
+    "motif": "독수리"
+  },
+  "키움": {
+    "slug": "KIWOOM",
+    "name": "람이",
+    "motif": "히어로"
+  }
+}

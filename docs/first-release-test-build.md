@@ -12,14 +12,26 @@
 | `GET /v1/stats/me/winning-hitters` | 내가 간 날 응원팀이 이긴 경기의 결승타 선수 랭킹 + 커버리지(`covered_wins/wins`). |
 | `GET /v1/social/records/search` | `docs/social-mvp-contract.md` 참조. |
 | `GET /v1/social/following/stats` | 팔로우한 친구 승률(보이는 기록만). |
+| `GET /v1/social/rankings/friends?metric=winrate\|count\|stadiums` | 친구 랭킹: 나 + 내가 팔로우한 사람, 보이는 기록만. 샘플 없음. |
+
+## 공개 범위 정책 (2026-12-06 사용자 결정)
+
+- 내 기록과 나와 연결된 사람(맞팔/팔로잉)의 기록만 본다. 피드와 기록 검색에서 `scope=all`(전체 공개)을 없앴다(422).
+- 랭킹은 **친구 랭킹**과 **크루 내 랭킹**을 따로 둔다. 크루 랭킹은 기존 `GET /v1/crews/{id}/rankings`를 쓰며, `FEATURE_CREWS=false`인 1차 테스트본에서는 '크루 기능과 함께 열려요' 안내가 나온다. 기존 샘플 `/v1/rankings`는 화면에서 더 이상 쓰지 않는다.
+- 프로필·기록 상세도 같은 정책: public 기록은 나를 팔로우한(연결된) 사람에게만, friends 기록은 맞팔에게만 보인다. 연결되지 않은 사람은 public이라도 404(`app/social.py:record_visibility_where`). 크루 랭킹도 같은 정책을 따른다.
 
 ## 쇼츠 수집
 
 - 구단 공식 YouTube 채널의 Shorts 재생목록 RSS(`/feeds/videos.xml?playlist_id=UUSH…`). 키 불필요, YouTube가 분류한 Shorts만 반환해 길이로 추정하지 않는다. HTML 스크래핑 아님.
 - 채널 ID는 `app/clips.py:TEAM_CHANNELS` (2026-12-06 RSS 제목/채널 검색으로 확인, 롯데·LG·SSG·NC는 구단 홈페이지 링크로도 확인).
 - 30분 TTL 캐시(`team_clips`, 팀당 최신 60개). 실패 시 기존 캐시 유지. `CLIPS_FETCH_ENABLED=false`면 네트워크 요청 없음(테스트 기본).
-- 임베드/다운로드 없음: 썸네일 URL + youtube.com/shorts 외부 링크만 (`docs/joint-decisions.md` §5).
+- 앱 내 재생: 카드를 누르면 세로 전체화면 플레이어(YouTube 공식 임베드)가 열리고 ▲▼·스와이프·휠·방향키로 넘긴다. 다운로드/저장 없음 (`docs/joint-decisions.md` §6 변경 기록).
 - 키워드 기반 확장 검색은 별도 리서치 중: `docs/shorts-keyword-research.md`.
+
+## 디자인·캐릭터
+
+- 아이콘·UI 폴리싱(디자인 세션): 앱 아이콘 원본 `design/app-icon/`, 파비콘·PWA 아이콘 `web/assets/icons/`, `manifest.webmanifest`.
+- 10개 구단 응원 캐릭터(가칭, 공식 마스코트와 무관): `design/characters/`(README에 팀별 컨셉), 앱용 `web/assets/characters/<SLUG>{,-win,-lose}.svg`. 마이 프로필에 응원팀 캐릭터, 홈 시즌 티켓에 최근 직관 결과(승/패)에 따른 표정.
 
 ## 데이터 한계 (중요)
 
@@ -28,7 +40,7 @@
 
 ## 검증
 
-- `.venv/bin/python -m pytest tests -o addopts=""` → 241 passed, 30 skipped (skip은 로컬 KBO 캡처 부재, 설계대로). 신규: `tests/test_record_search.py` 11, `tests/test_first_release.py` 11.
+- `.venv/bin/python -m pytest tests -o addopts=""` → 242 passed (공개범위 변경 후), 이전 241 passed, 30 skipped (skip은 로컬 KBO 캡처 부재, 설계대로). 신규: `tests/test_record_search.py` 11, `tests/test_first_release.py` 11.
 - 브라우저(격리 DB `tmp/qa-first-release.sqlite3`, DEMO_MODE, 포트 8766): 홈 실데이터 KIA 쇼츠 8장 → 스크롤 시 15장, 전체 모드에서 롯데/삼성/SSG/LG 혼합 최신순, 순위표, 마이 상대·구장 집계와 결승타 랭킹, 친구 검색→팔로우→승률(0승1패) 즉시 반영, 기록 저장 201.
 
 ## 남은 일

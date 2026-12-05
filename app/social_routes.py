@@ -283,9 +283,10 @@ def feed(
     cursor: Optional[str] = Query(default=None),
     uid: int = Depends(require_user),
 ):
-    if scope not in {"friends", "following", "all"}:
+    # 1차 배포 정책: 나와 연결된 사람(맞팔/팔로잉)의 기록만 본다. 전체 공개 피드 없음.
+    if scope not in {"friends", "following"}:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
-                            "scope는 friends|following|all")
+                            "scope는 friends|following")
     limit = clamp_limit(limit)
     decoded = decode_feed_cursor(cursor) if cursor else None
     if cursor and decoded is None:
@@ -297,10 +298,8 @@ def feed(
     # scope filter — always include self per contract.
     if scope == "friends":
         scope_where = or_(is_self, mutual_follow(uid, author))
-    elif scope == "following":
-        scope_where = or_(is_self, follows_exists(literal(uid), author))
     else:
-        scope_where = literal(True)
+        scope_where = or_(is_self, follows_exists(literal(uid), author))
 
     where = [
         scope_where,
@@ -411,6 +410,65 @@ def attendance_detail(attendance_id: int, uid: int = Depends(require_user)):
 FOLLOWING_STATS_MAX = 200
 
 
+def _visible_stats(conn, uid: int, ids: list[int]) -> dict[int, dict]:
+    """Per-author final-game aggregates using ONLY records ``uid`` may see."""
+    from .utils import game_result_for
+
+    agg = {i: {"w": 0, "l": 0, "d": 0, "v": 0, "stadiums": set()} for i in ids}
+    if not ids:
+        return agg
+    rows = conn.execute(
+        select(attendances.c.user_id, attendances.c.cheer_team,
+               games.c.home_team, games.c.away_team, games.c.home_score,
+               games.c.away_score, games.c.status, games.c.stadium_id)
+        .select_from(
+            attendances
+            .join(users, users.c.id == attendances.c.user_id)
+            .join(games, games.c.id == attendances.c.game_id))
+        .where(and_(
+            attendances.c.user_id.in_(ids),
+            games.c.status == "final",
+            record_visibility_where(uid),
+        ))
+    ).all()
+    for author, cheer, home, away, hs, as_, stt, sid in rows:
+        a = agg[int(author)]
+        a["v"] += 1
+        a["stadiums"].add(sid)
+        r = game_result_for(cheer, home, away, hs, as_, stt)
+        if r == "W": a["w"] += 1
+        elif r == "L": a["l"] += 1
+        elif r == "D": a["d"] += 1
+    return agg
+
+
+def _stats_fields(a: dict) -> dict:
+    from .utils import winrate
+
+    pct, n = winrate(a["w"], a["l"])
+    return {"visible_games": a["v"], "wins": a["w"], "losses": a["l"],
+            "draws": a["d"], "winrate_pct": pct, "winrate_n": n,
+            "winrate": (a["w"] / n) if n else None,
+            "stadiums": len(a["stadiums"])}
+
+
+def _following_people(conn, uid: int):
+    return conn.execute(
+        select(users.c.id, users.c.nickname, users.c.team_code, users.c.privacy)
+        .where(and_(
+            follows_exists(literal(uid), users.c.id),
+            users.c.id != uid,
+            user_visibility_where(uid),
+        ))
+        .order_by(users.c.id.asc())
+        .limit(FOLLOWING_STATS_MAX)
+    ).mappings().all()
+
+
+def _winrate_key(i: dict):
+    return (i["winrate"] is None, -(i["winrate"] or 0), -i["winrate_n"], i["id"])
+
+
 @router.get("/following/stats")
 def following_stats(uid: int = Depends(require_user)):
     """직관 승률 of people I follow, computed ONLY from records I may see.
@@ -418,63 +476,61 @@ def following_stats(uid: int = Depends(require_user)):
     A friend's private records (or friends-only records when we are not mutual)
     never contribute, so the number cannot leak hidden attendance.
     """
-    from .utils import game_result_for, winrate
-
     with engine().begin() as conn:
-        people = conn.execute(
-            select(users.c.id, users.c.nickname, users.c.team_code, users.c.privacy)
-            .where(and_(
-                follows_exists(literal(uid), users.c.id),
-                users.c.id != uid,
-                user_visibility_where(uid),
-            ))
-            .order_by(users.c.id.asc())
-            .limit(FOLLOWING_STATS_MAX)
-        ).mappings().all()
-        ids = [int(p["id"]) for p in people]
-        rows = []
-        if ids:
-            rows = conn.execute(
-                select(attendances.c.user_id, attendances.c.cheer_team,
-                       games.c.home_team, games.c.away_team, games.c.home_score,
-                       games.c.away_score, games.c.status)
-                .select_from(
-                    attendances
-                    .join(users, users.c.id == attendances.c.user_id)
-                    .join(games, games.c.id == attendances.c.game_id))
-                .where(and_(
-                    attendances.c.user_id.in_(ids),
-                    games.c.status == "final",
-                    record_visibility_where(uid),
-                ))
-            ).all()
-        agg = {i: {"w": 0, "l": 0, "d": 0, "v": 0} for i in ids}
-        for author, cheer, home, away, hs, as_, stt in rows:
-            a = agg[int(author)]
-            a["v"] += 1
-            r = game_result_for(cheer, home, away, hs, as_, stt)
-            if r == "W": a["w"] += 1
-            elif r == "L": a["l"] += 1
-            elif r == "D": a["d"] += 1
-        items = []
-        for p in people:
-            a = agg[int(p["id"])]
-            pct, n = winrate(a["w"], a["l"])
-            items.append({
-                **project_user_minimal(p, compute_relation(conn, uid, int(p["id"]))),
-                "visible_games": a["v"], "wins": a["w"], "losses": a["l"],
-                "draws": a["d"], "winrate_pct": pct, "winrate_n": n,
-                "winrate": (a["w"] / n) if n else None,
-            })
-    items.sort(key=lambda i: (i["winrate"] is None, -(i["winrate"] or 0),
-                              -i["winrate_n"], i["id"]))
+        people = _following_people(conn, uid)
+        agg = _visible_stats(conn, uid, [int(p["id"]) for p in people])
+        items = [{**project_user_minimal(p, compute_relation(conn, uid, int(p["id"]))),
+                  **_stats_fields(agg[int(p["id"])])} for p in people]
+    items.sort(key=_winrate_key)
     return {"items": items,
             "note": "내가 볼 수 있는 공개범위의 종료 경기 기록만으로 계산합니다."}
 
 
+_RANK_METRICS = {"winrate", "count", "stadiums"}
+
+
+@router.get("/rankings/friends")
+def friend_rankings(metric: str = Query(default="winrate"),
+                    uid: int = Depends(require_user)):
+    """친구 랭킹: 나 + 내가 팔로우한 사람. 실제 기록(보이는 범위)만 사용, 샘플 없음."""
+    if metric not in _RANK_METRICS:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            "metric은 winrate|count|stadiums")
+    with engine().begin() as conn:
+        me = _load_user_row(conn, uid)
+        people = [me] + list(_following_people(conn, uid))
+        agg = _visible_stats(conn, uid, [int(p["id"]) for p in people])
+        items = []
+        for p in people:
+            pid = int(p["id"])
+            rel = compute_relation(conn, uid, pid)
+            items.append({**project_user_minimal(p, rel), **_stats_fields(agg[pid]),
+                          "me": pid == uid})
+    if metric == "winrate":
+        items.sort(key=_winrate_key)
+        value = lambda i: i["winrate_pct"]  # noqa: E731
+    elif metric == "count":
+        items.sort(key=lambda i: (-i["visible_games"], i["id"]))
+        value = lambda i: f"{i['visible_games']}경기"  # noqa: E731
+    else:
+        items.sort(key=lambda i: (-i["stadiums"], -i["visible_games"], i["id"]))
+        value = lambda i: f"{i['stadiums']}곳"  # noqa: E731
+    prev, rank = None, 0
+    for idx, i in enumerate(items):
+        key = (i["winrate"], i["winrate_n"]) if metric == "winrate" else (
+            i["visible_games"] if metric == "count" else i["stadiums"])
+        if key != prev:
+            rank = idx + 1
+            prev = key
+        i["rank"] = rank
+        i["value"] = value(i)
+    return {"metric": metric, "items": items,
+            "note": "나와 내가 팔로우한 친구만, 내가 볼 수 있는 종료 경기 기록으로 계산합니다."}
+
+
 # ---- record search -----------------------------------------------------------
 
-_SEARCH_SCOPES = {"me", "friends", "following", "all"}
+_SEARCH_SCOPES = {"me", "friends", "following"}
 _SEARCH_RESULTS = {"W", "L", "D"}
 _CODE_MAX = 16
 _GAME_ID_MAX = 48
@@ -522,7 +578,7 @@ def _result_where(result: str):
 
 @router.get("/records/search")
 def search_records(
-    scope: str = Query(default="all"),
+    scope: str = Query(default="following"),
     author_id: Optional[int] = Query(default=None),
     team: Optional[str] = Query(default=None),
     cheer_team: Optional[str] = Query(default=None),
@@ -543,7 +599,7 @@ def search_records(
     """
     if scope not in _SEARCH_SCOPES:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
-                            "scope는 me|friends|following|all")
+                            "scope는 me|friends|following")
     team = _valid_code(team, "team")
     cheer_team = _valid_code(cheer_team, "cheer_team")
     stadium_id = _valid_code(stadium_id, "stadium_id")
@@ -582,10 +638,8 @@ def search_records(
         scope_where = is_self
     elif scope == "friends":
         scope_where = or_(is_self, mutual_follow(uid, author))
-    elif scope == "following":
+    else:  # following: 내가 팔로우한 사람 + 나
         scope_where = or_(is_self, follows_exists(literal(uid), author))
-    else:
-        scope_where = literal(True)
 
     where = [scope_where, record_visibility_where(uid)]
     if team:

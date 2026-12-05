@@ -221,3 +221,34 @@ def test_following_stats_uses_only_visible_records():
     assert c.put(f"/v1/social/blocks/{d}", headers=_bearer(ta)).status_code == 200
     ids = [i["id"] for i in c.get("/v1/social/following/stats", headers=_bearer(ta)).json()["items"]]
     assert ids == [b]
+
+
+# ---- friend ranking ----------------------------------------------------------------
+
+def test_friend_ranking_is_me_plus_following_visible_only():
+    _seed_minimal_world()
+    c = _mk_client()
+    a, ta = _signup(c, "alice")
+    b, tb = _signup(c, "bobby")
+    d, td = _signup(c, "carol")
+    e, te = _signup(c, "stranger")
+    for u in (a, b, d, e):
+        _set_user_privacy(u, "public")
+    _mutual(c, ta, a, c, tb, b)
+    _follow(c, ta, d)
+    _mk_attendance(a, G2, "private")   # alice lost (own private counts)
+    _mk_attendance(b, G1, "friends")   # bobby won, visible
+    _mk_attendance(d, G1, "friends")   # carol won but hidden (not mutual)
+    _mk_attendance(e, G1, "public")    # stranger never ranked
+    j = c.get("/v1/social/rankings/friends", headers=_bearer(ta)).json()
+    ids = [i["id"] for i in j["items"]]
+    assert set(ids) == {a, b, d} and e not in ids
+    assert ids[0] == b and j["items"][0]["rank"] == 1 and j["items"][0]["value"] == "100.0%"
+    me = next(i for i in j["items"] if i["me"])
+    assert (me["wins"], me["losses"]) == (0, 1)
+    carol = next(i for i in j["items"] if i["id"] == d)
+    assert carol["visible_games"] == 0 and carol["winrate"] is None
+    cnt = c.get("/v1/social/rankings/friends", params={"metric": "count"}, headers=_bearer(ta)).json()
+    assert cnt["items"][0]["value"].endswith("경기")
+    assert c.get("/v1/social/rankings/friends", params={"metric": "x"},
+                 headers=_bearer(ta)).status_code == 422

@@ -36,6 +36,9 @@ function resetPrivateClientState() {
   };
   state.clips = { mode: "mine", team: null, items: null, next_cursor: null, loading: false, error: null };
   state.standings = null;
+  state.crewList = null;
+  state.rankingData = null;
+  state.rankingFilters = { scope: "friends", metric: "winrate", verified_only: false, crew_id: null };
   state.splits = null;
   state.winningHitters = null;
   state.followingStats = { items: null, loading: false, error: null };
@@ -196,7 +199,7 @@ async function onGoogleCredential(credential) {
   if (msg) msg.textContent = "Google 응답 확인 중...";
   try {
     if (!currentAttempt) {
-      showLoginRetry("로그인 세션이 만료되었습니다.");
+      showLoginRetry("로그인 세션이 만료됐어요.");
       return;
     }
     // Attempt is single-use regardless of outcome: consume BEFORE the network
@@ -219,7 +222,7 @@ async function onGoogleCredential(credential) {
       return;
     }
     if (!r.ok) {
-      showLoginRetry("로그인을 완료할 수 없습니다.");
+      showLoginRetry("로그인을 마치지 못했어요.");
       return;
     }
     const body = await r.json();
@@ -251,14 +254,14 @@ async function initGoogleButton(clientId) {
   try {
     await loadGisScript();
   } catch (_) {
-    showLoginRetry("Google 로그인을 불러오지 못했습니다.");
+    showLoginRetry("Google 로그인을 불러오지 못했어요.");
     return;
   }
   let attempt;
   try {
     attempt = await createLoginAttempt();
   } catch (_) {
-    showLoginRetry("로그인 준비에 실패했습니다.");
+    showLoginRetry("로그인을 준비하지 못했어요.");
     return;
   }
   try {
@@ -278,7 +281,7 @@ async function initGoogleButton(clientId) {
       { theme: "outline", size: "large", width: 320 },
     );
   } catch (_) {
-    showLoginRetry("Google 버튼 초기화에 실패했습니다.");
+    showLoginRetry("Google 버튼을 불러오지 못했어요.");
   }
 }
 
@@ -289,16 +292,17 @@ async function renderLogin(root) {
   root.innerHTML = `
     <div class="screen" data-screen="login">
       <div class="login-wrap">
+        <div class="login-brand"><img src="/assets/icons/pwa-192.png" alt=""/><span class="wordmark">INNINGMATE</span></div>
         <h2 class="login-title">이닝메이트 로그인</h2>
-        <p class="login-desc">좌석·메모·직관 기록은 로그인한 뒤에만 저장됩니다.</p>
+        <p class="login-desc">직관 기록·좌석·메모는 로그인해야 저장돼요.</p>
         <div id="gis-btn" class="login-gis"></div>
         <div id="login-msg" class="login-msg" role="status" aria-live="polite"></div>
-        ${google ? "" : `<p class="login-unavail">Google 로그인이 아직 설정되지 않았습니다. 관리자에게 문의해 주세요.</p>`}
+        ${google ? "" : `<p class="login-unavail">Google 로그인이 아직 설정되지 않았어요. 관리자에게 문의해 주세요.</p>`}
         ${demo ? `
           <hr class="login-sep"/>
           <section class="login-demo">
             <h3 class="login-demo-title">로컬 데모</h3>
-            <p class="login-demo-desc">로컬 테스트용 체험 모드입니다.</p>
+            <p class="login-demo-desc">로컬 테스트용 체험 모드예요.</p>
             <button id="btn-demo-login" class="btn-secondary" type="button">데모 사용자로 입장</button>
             <button id="btn-demo-signup" class="btn-link" type="button">데모 신규 가입</button>
           </section>` : ""}
@@ -312,7 +316,7 @@ async function renderLogin(root) {
     demoBtn.addEventListener("click", async () => {
       const r = await fetch(`${BASE}/v1/auth/demo`, { method: "POST" });
       if (!r.ok) {
-        document.getElementById("login-msg").textContent = "데모 로그인에 실패했습니다.";
+        document.getElementById("login-msg").textContent = "데모 로그인에 실패했어요.";
         return;
       }
       const j = await r.json();
@@ -347,9 +351,9 @@ async function renderPendingOnboarding(root) {
     <div class="screen" data-screen="onboarding">
       <div class="login-wrap">
         <h2 class="login-title">가입 완료하기</h2>
-        <p class="login-desc">Google 계정은 확인되었습니다.
-          이닝메이트에서 쓸 닉네임·응원팀·생년월일을 입력하세요.
-          (생년월일은 본인 자가 선언입니다.)</p>
+        <p class="login-desc">Google 계정을 확인했어요.
+          이닝메이트에서 쓸 닉네임·응원팀·생년월일을 입력해 주세요.
+          (생년월일은 직접 입력한 값으로만 확인해요.)</p>
         <label class="form-row">닉네임
           <input id="ob-nickname" maxlength="16" required/>
         </label>
@@ -376,7 +380,7 @@ async function renderPendingOnboarding(root) {
       birthdate: document.getElementById("ob-birth").value,
       team_code: document.getElementById("ob-team").value,
     };
-    if (!body.nickname || !body.birthdate) { msg.textContent = "모든 필드를 입력하세요."; return; }
+    if (!body.nickname || !body.birthdate) { msg.textContent = "모든 항목을 입력해 주세요."; return; }
     completeBtn.disabled = true;
     msg.textContent = "가입 처리 중...";
     try {
@@ -471,6 +475,16 @@ async function hydrateFor(screenId, capture) {
       }
     }
     if (screenId === "clubhouse") {
+      // 피드·검색에서 '내 기록'을 구분(신고/차단 숨김)하려면 내 프로필 id가 필요하다.
+      // 클럽하우스로 바로 진입하면 home/my를 거치지 않아 myProfile이 비어 있을 수 있다.
+      if (!state.myProfile) {
+        const me = await authFetch(`${BASE}/v1/me`).then(r => r.ok ? r.json() : null);
+        if (snapEpoch !== clientIdentityEpoch) return;
+        if (me) {
+          state.myProfile = me;
+          state.signupUser = { nickname: me.nickname, team_name: me.team_code };
+        }
+      }
       // 진입 시 현재 subtab의 비어있는 패널만 로드. 이미 로드된 데이터는 보존(새로고침은 수동).
       const sub = state.social.subtab || "feed";
       if (sub === "feed" && state.social.feed.items === null) {
@@ -485,16 +499,31 @@ async function hydrateFor(screenId, capture) {
     }
     if (screenId === "ranking") {
       const f = state.rankingFilters;
-      const url = `${BASE}/v1/rankings?scope=${f.scope}&metric=${f.metric}&verified_only=${f.verified_only}`;
-      const r = await authFetch(url);
-      if (snapEpoch !== clientIdentityEpoch) return;
-      if (r.ok) state.rankingData = await r.json();
+      if (f.scope === "crew") {
+        if (state.crewList === null || state.crewList === undefined) {
+          const r = await authFetch(`${BASE}/v1/crews`);
+          if (snapEpoch !== clientIdentityEpoch) return;
+          state.crewList = r.status === 404 ? "off" : (r.ok ? ((await r.json()).items || []) : "off");
+        }
+        const cl = state.crewList;
+        if (Array.isArray(cl) && cl.length) {
+          if (!f.crew_id || !cl.some(c => c.id === f.crew_id)) f.crew_id = cl[0].id;
+          const r = await authFetch(`${BASE}/v1/crews/${f.crew_id}/rankings?metric=${encodeURIComponent(f.metric)}`);
+          if (snapEpoch !== clientIdentityEpoch) return;
+          state.rankingData = r.ok ? await r.json() : { items: [] };
+        }
+      } else {
+        const r = await authFetch(`${BASE}/v1/social/rankings/friends?metric=${encodeURIComponent(f.metric)}`);
+        if (snapEpoch !== clientIdentityEpoch) return;
+        state.rankingData = r.ok ? await r.json() : { items: [] };
+      }
     }
     // my: /v1/me는 위에서 함께 로드 (home/calendar/my 공통).
   } catch (_) { /* 오프라인 폴백 */ }
 }
 
 async function render() {
+  closePlayer();
   const { screen, capture } = qs();
   const root = document.getElementById("app");
   if (!capture) {
@@ -624,7 +653,7 @@ function wire(root) {
         navTo("record");
       }
     } else if (action === "record-delete") {
-      if (!confirm("정말 삭제할까요?")) return;
+      if (!confirm("이 직관 기록을 삭제할까요?\n삭제하면 되돌릴 수 없어요.")) return;
       const r = await authFetch(`${BASE}/v1/attendances/${value}`, { method: "DELETE" });
       if (r.status === 204) {
         state.attendances = (state.attendances || []).filter(a => a.id !== +value);
@@ -637,9 +666,8 @@ function wire(root) {
       state.rankingFilters.scope = value; state.rankingData = null; render();
     } else if (action === "rank-metric") {
       state.rankingFilters.metric = value; state.rankingData = null; render();
-    } else if (action === "rank-verified") {
-      state.rankingFilters.verified_only = !state.rankingFilters.verified_only;
-      state.rankingData = null; render();
+    } else if (action === "rank-crew") {
+      state.rankingFilters.crew_id = Number(value); state.rankingData = null; render();
     }
   });
 
@@ -704,7 +732,7 @@ function wire(root) {
       });
     }
     if (r.status === 201 || r.status === 200) {
-      msg.textContent = f.editing_id ? "수정했습니다." : "저장했습니다.";
+      msg.textContent = f.editing_id ? "수정했어요." : "저장했어요.";
       state.attendances = null; state.stats = null;
       // 내 기록 변경 → 소셜 피드 캐시 무효화 (다음 진입 시 재조회).
       state.social.feed = { items: null, next_cursor: null, loading: false, error: null };
@@ -730,7 +758,7 @@ function wire(root) {
   if (resetBtn) resetBtn.addEventListener("click", async () => {
     const r = await authFetch(`${BASE}/v1/demo/reset`, { method: "POST" });
     const msg = root.querySelector("#my-save-msg");
-    if (msg) msg.textContent = r.ok ? "데모 데이터를 초기화했습니다." : "초기화 실패";
+    if (msg) msg.textContent = r.ok ? "데모 데이터를 초기화했어요." : "초기화하지 못했어요.";
     state.attendances = null; state.stats = null;
     if (r.ok) setTimeout(render, 400);
   });
@@ -745,7 +773,7 @@ function wire(root) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ [field]: val }),
     });
-    if (mySave) mySave.textContent = r.ok ? "저장했습니다." : `실패: ${r.status}`;
+    if (mySave) mySave.textContent = r.ok ? "저장했어요." : `저장하지 못했어요 (${r.status})`;
     if (r.ok) {
       state.myProfile = { ...(state.myProfile || {}), [field]: val };
       if (field === "team_code") {
@@ -770,7 +798,7 @@ function wire(root) {
   if (localClear) localClear.addEventListener("click", () => {
     localStorage.removeItem("inningmate.token");
     localStorage.removeItem("inningmate.chat");
-    if (mySave) mySave.textContent = "로컬 토큰·채팅을 지웠습니다.";
+    if (mySave) mySave.textContent = "로컬 토큰·채팅을 지웠어요.";
   });
 
   // 가입
@@ -780,7 +808,7 @@ function wire(root) {
     const birth = root.querySelector("#ob-birth").value;
     const team = root.querySelector("#ob-team").value;
     const msg = root.querySelector("#ob-msg");
-    if (!nick || !birth || !team) { msg.textContent = "모든 필드를 입력하세요."; return; }
+    if (!nick || !birth || !team) { msg.textContent = "모든 항목을 입력해 주세요."; return; }
     const r = await fetch(`${BASE}/v1/auth/signup`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ nickname: nick, birthdate: birth, team_code: team }),
@@ -1055,6 +1083,19 @@ function wireHome(root) {
       p.then(rerenderClips);
     }
   }, { passive: true });
+  // 카드 탭 → 앱 안에서 재생 (링크는 JS가 없을 때의 대체 경로)
+  const clipsHost = root.querySelector("#home-clips");
+  if (clipsHost) {
+    clipsHost.addEventListener("click", (e) => {
+      const card = e.target.closest(".clip-card");
+      if (!card || e.metaKey || e.ctrlKey || e.shiftKey) return;
+      const id = card.dataset.clipId;
+      const idx = (state.clips.items || []).findIndex(i => i.video_id === id);
+      if (idx < 0) return;
+      e.preventDefault();
+      openPlayer(idx, card);
+    });
+  }
   root.querySelectorAll('[data-action="clips-mode"]').forEach(btn => {
     btn.addEventListener("click", () => {
       const mode = btn.dataset.value;
@@ -1064,6 +1105,127 @@ function wireHome(root) {
       render();
     });
   });
+}
+
+// ---------- 앱 내 쇼츠 플레이어 ----------
+// YouTube 공식 임베드 플레이어(youtube-nocookie)로 재생한다. 영상 파일을
+// 내려받거나 저장하지 않는다. 임베드가 막힌 영상은 'YouTube에서 열기'로 대체.
+const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+let player = null;  // { index, el, touchY }
+
+function embedUrl(id) {
+  const q = new URLSearchParams({ autoplay: "1", playsinline: "1", rel: "0",
+    modestbranding: "1", loop: "1", playlist: id });
+  return `https://www.youtube-nocookie.com/embed/${id}?${q}`;
+}
+
+function playerItem() {
+  const items = state.clips.items || [];
+  return player ? items[player.index] : null;
+}
+
+function renderPlayer() {
+  if (!player) return;
+  const it = playerItem();
+  if (!it || !VIDEO_ID_RE.test(it.video_id)) { closePlayer(); return; }
+  const items = state.clips.items || [];
+  const el = player.el;
+  el.querySelector(".sp-frame").innerHTML =
+    `<iframe src="${embedUrl(it.video_id)}" title="${escapeHTML(it.title)}"
+       allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+       allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>`;
+  el.querySelector(".sp-title").textContent = it.title;
+  el.querySelector(".sp-open").href = it.url;
+  el.querySelector('[data-sp="prev"]').disabled = player.index <= 0;
+  el.querySelector('[data-sp="next"]').disabled =
+    player.index >= items.length - 1 && !state.clips.next_cursor;
+  // 끝에 가까워지면 다음 페이지를 미리 불러온다.
+  if (player.index >= items.length - 2 && state.clips.next_cursor && !state.clips.loading) {
+    loadClips({ reset: false }).then(() => { rerenderClips(); renderPlayer(); });
+  }
+}
+
+async function stepPlayer(delta) {
+  if (!player) return;
+  const items = state.clips.items || [];
+  const next = player.index + delta;
+  if (next < 0) return;
+  if (next >= items.length) {
+    if (!state.clips.next_cursor) return;
+    await loadClips({ reset: false });
+    rerenderClips();
+    if (!player || next >= (state.clips.items || []).length) return;
+  }
+  player.index = next;
+  renderPlayer();
+}
+
+function closePlayer() {
+  if (!player) return;
+  player.el.remove();
+  document.removeEventListener("keydown", playerKeys);
+  const back = player.returnFocus;
+  player = null;
+  if (back && back.focus) back.focus();
+}
+
+function playerKeys(e) {
+  if (!player) return;
+  if (e.key === "Escape") closePlayer();
+  else if (e.key === "ArrowDown" || e.key === "PageDown") { e.preventDefault(); stepPlayer(1); }
+  else if (e.key === "ArrowUp" || e.key === "PageUp") { e.preventDefault(); stepPlayer(-1); }
+}
+
+function openPlayer(index, returnFocus) {
+  closePlayer();
+  const el = document.createElement("div");
+  el.className = "shorts-player";
+  el.setAttribute("role", "dialog");
+  el.setAttribute("aria-modal", "true");
+  el.setAttribute("aria-label", "쇼츠 플레이어");
+  el.innerHTML = `
+    <div class="sp-top">
+      <button class="sp-btn" data-sp="close" aria-label="닫기">✕</button>
+      <a class="sp-open" target="_blank" rel="noopener noreferrer">YouTube에서 열기</a>
+    </div>
+    <div class="sp-frame"></div>
+    <div class="sp-bottom">
+      <div class="sp-title"></div>
+      <div class="sp-nav">
+        <button class="sp-btn" data-sp="prev" aria-label="이전 쇼츠">▲</button>
+        <button class="sp-btn" data-sp="next" aria-label="다음 쇼츠">▼</button>
+      </div>
+    </div>`;
+  (document.querySelector(".screen") || document.body).appendChild(el);
+  player = { index, el, touchY: null, returnFocus };
+  el.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-sp]");
+    if (!b) return;
+    const k = b.dataset.sp;
+    if (k === "close") closePlayer();
+    else if (k === "prev") stepPlayer(-1);
+    else if (k === "next") stepPlayer(1);
+  });
+  // 위/아래 스와이프로 넘기기 (iframe 바깥 영역에서 인식)
+  el.addEventListener("touchstart", (e) => { if (player) player.touchY = e.touches[0].clientY; }, { passive: true });
+  el.addEventListener("touchend", (e) => {
+    if (!player || player.touchY == null) return;
+    const dy = e.changedTouches[0].clientY - player.touchY;
+    player.touchY = null;
+    if (Math.abs(dy) > 60) stepPlayer(dy < 0 ? 1 : -1);
+  }, { passive: true });
+  el.addEventListener("wheel", (() => {
+    let lock = 0;
+    return (e) => {
+      const now = Date.now();
+      if (now - lock < 600 || Math.abs(e.deltaY) < 30) return;
+      lock = now;
+      stepPlayer(e.deltaY > 0 ? 1 : -1);
+    };
+  })(), { passive: true });
+  document.addEventListener("keydown", playerKeys);
+  renderPlayer();
+  el.querySelector('[data-sp="close"]').focus();
 }
 
 async function runSearch(q) {

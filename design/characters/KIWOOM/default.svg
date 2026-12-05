@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="람이 (키움 응원 캐릭터, 기본)"><defs>
+  <filter id="ol" x="-12%" y="-12%" width="124%" height="124%" color-interpolation-filters="sRGB">
+    <feMorphology in="SourceAlpha" operator="dilate" radius="4.5" result="d"/>
+    <feFlood flood-color="#2B3A31"/><feComposite in2="d" operator="in" result="o"/>
+    <feMerge><feMergeNode in="o"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  <radialGradient id="hl" cx=".34" cy=".26" r=".62"><stop offset="0" stop-color="#fff" stop-opacity=".42"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+  <radialGradient id="rim" cx=".44" cy=".38" r=".66"><stop offset=".68" stop-color="#1E2A22" stop-opacity="0"/><stop offset="1" stop-color="#1E2A22" stop-opacity=".2"/></radialGradient>
+  <radialGradient id="bl"><stop offset="0" stop-color="#EE8054" stop-opacity=".75"/><stop offset=".6" stop-color="#EE8054" stop-opacity=".35"/><stop offset="1" stop-color="#EE8054" stop-opacity="0"/></radialGradient>
+  <linearGradient id="twS" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".12"/><stop offset="1" stop-color="#000" stop-opacity=".18"/></linearGradient>
+</defs><ellipse cx="256" cy="484" rx="128" ry="14" fill="#20382E" opacity=".12"/><g filter="url(#ol)"><path d="M170 300q-60 140 -40 176h252q20 -36 -40 -176z" fill="#8A3646"/>
+      <path d="M352 440c90 -10 110 -110 60 -150c-30 -24 -70 0 -56 30c20 -10 40 4 34 24" fill="none" stroke="#C08752" stroke-width="40" stroke-linecap="round"/><ellipse cx="206" cy="452" rx="36" ry="22" fill="#A97343" /><ellipse cx="306" cy="452" rx="36" ry="22" fill="#A97343" /><ellipse cx="256" cy="372" rx="120" ry="100" fill="#C08752" /><ellipse cx="256" cy="392" rx="72" ry="62" fill="#F8EBD6" /><ellipse cx="256" cy="380" rx="120" ry="100" fill="url(#rim)" /><ellipse cx="256" cy="372" rx="120" ry="100" fill="url(#hl)" /><path d="M150 116l12 -68 46 46z" fill="#C08752"/><path d="M362 116l-12 -68 -46 46z" fill="#C08752"/>
+      <path d="M160 58l-4 -16 12 8z" fill="#A97343"/><path d="M352 58l4 -16 -12 8z" fill="#A97343"/><circle cx="256" cy="184" r="120" fill="#C08752" /><circle cx="256" cy="184" r="120" fill="url(#rim)" /><circle cx="256" cy="184" r="120" fill="url(#hl)" /><ellipse cx="256" cy="240" rx="46" ry="32" fill="#F8EBD6" /><ellipse cx="256" cy="224" rx="11" ry="8" fill="#20382E" /><path d="M150 180q106 -30 212 0v34q-106 -18 -212 0z" fill="#8A3646"/><circle cx="212" cy="200" r="20" fill="#F8EBD6" /><circle cx="300" cy="200" r="20" fill="#F8EBD6" /><path d="M150 196l-22 -10M362 196l22 -10" stroke="#8A3646" stroke-width="10" stroke-linecap="round"/><ellipse cx="180" cy="236" rx="26" ry="16" fill="url(#bl)" opacity="0.9"/><ellipse cx="332" cy="236" rx="26" ry="16" fill="url(#bl)" opacity="0.9"/><ellipse cx="212" cy="198" rx="11" ry="14" fill="#20382E" /><ellipse cx="300" cy="198" rx="11" ry="14" fill="#20382E" /><circle cx="216" cy="193" r="4.5" fill="#fff" /><circle cx="304" cy="193" r="4.5" fill="#fff" /><circle cx="208" cy="204" r="2" fill="#fff" opacity=".8"/><circle cx="296" cy="204" r="2" fill="#fff" opacity=".8"/><path d="M238 248q9 11 18 0q9 11 18 0" fill="none" stroke="#20382E" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><g>
+    <rect x="152" y="282" width="208" height="36" rx="18" fill="#7A1E36"/>
+    <rect x="152" y="282" width="208" height="36" rx="18" fill="url(#twS)"/>
+    <rect x="174" y="282" width="7" height="36" fill="#FBF8EF"/><rect x="186" y="282" width="4" height="36" fill="#C9A45A"/>
+    <path d="M166 290h180" stroke="#fff" stroke-width="3" stroke-linecap="round" opacity=".28"/>
+    <g transform="rotate(-6 318 340)">
+      <rect x="296" y="296" width="44" height="88" rx="12" fill="#7A1E36"/>
+      <rect x="296" y="296" width="44" height="88" rx="12" fill="url(#twS)"/>
+      <rect x="296" y="346" width="44" height="7" fill="#FBF8EF"/><rect x="296" y="358" width="44" height="4" fill="#C9A45A"/>
+      <path d="M302 384v10M310 384v12M318 384v10M326 384v12M334 384v10" stroke="#7A1E36" stroke-width="4" stroke-linecap="round"/>
+    </g>
+  </g><ellipse cx="150" cy="380" rx="26" ry="50" fill="#C08752" transform="rotate(18 150 380)"/><ellipse cx="150" cy="380" rx="26" ry="50" fill="url(#rim)" transform="rotate(18 150 380)"/><ellipse cx="372" cy="292" rx="26" ry="50" fill="#C08752" transform="rotate(-38 372 292)"/><ellipse cx="372" cy="292" rx="26" ry="50" fill="url(#rim)" transform="rotate(-38 372 292)"/><circle cx="138" cy="418" r="18" fill="#F8EBD6" /><circle cx="133" cy="412" r="6" fill="#fff" opacity=".35"/><circle cx="394" cy="254" r="18" fill="#F8EBD6" /><circle cx="389" cy="248" r="6" fill="#fff" opacity=".35"/></g></svg>

@@ -6,7 +6,7 @@ Visibility (contract: docs/social-mvp-contract.md):
       * any direction block (viewer→target OR target→viewer) → deny
       * if user profile privacy == 'private' OR record privacy == 'private' → deny
       * if either == 'friends' → require mutual follow
-      * else (both public) → allow
+      * else (both public) → allow only if viewer follows the author (connected)
 
 The predicate is expressed as a SQLAlchemy Core expression so it filters at the
 SQL level BEFORE LIMIT, i.e. hidden rows cannot leak via pagination counts.
@@ -69,7 +69,12 @@ def record_visibility_where(viewer_id: int):
     (users.c.id == attendances.c.user_id). Hides rows the viewer cannot see."""
     author = users.c.id
     not_blocked = ~blocked_either_direction(viewer_id, author)
-    both_public = and_(users.c.privacy == "public", attendances.c.privacy == "public")
+    # 2026-12-06 사용자 결정: 연결된 사람만 본다. public은 "나를 팔로우하는
+    # 사람에게 공개"이고, 연결되지 않은 사람에게는 public이라도 보이지 않는다.
+    both_public_and_connected = and_(
+        users.c.privacy == "public", attendances.c.privacy == "public",
+        follows_exists(literal(viewer_id), author),
+    )
     neither_private = and_(users.c.privacy != "private",
                            attendances.c.privacy != "private")
     return or_(
@@ -77,7 +82,7 @@ def record_visibility_where(viewer_id: int):
         and_(
             not_blocked,
             neither_private,
-            or_(both_public, mutual_follow(viewer_id, author)),
+            or_(both_public_and_connected, mutual_follow(viewer_id, author)),
         ),
     )
 

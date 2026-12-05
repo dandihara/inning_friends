@@ -242,7 +242,7 @@ def test_block_tears_down_follows_both_directions_and_unblock_does_not_restore()
 # ---------- visibility matrix ----------------------------------------------
 
 @pytest.mark.parametrize("user_privacy,rec_privacy,mutual,expected", [
-    ("public",  "public",  False, True),   # both public → all logged-in
+    ("public",  "public",  False, False),  # both public but not connected → hidden
     ("public",  "friends", False, False),
     ("public",  "friends", True,  True),
     ("friends", "public",  False, False),
@@ -281,6 +281,25 @@ def test_record_visibility_matrix(user_privacy, rec_privacy, mutual, expected):
         assert r.status_code == 404
 
 
+def test_public_record_visible_to_one_way_follower_only():
+    """public = 나를 팔로우하는(연결된) 사람에게 공개. 연결 안 된 사람은 404."""
+    _seed_minimal_world()
+    c = _mk_client()
+    uid_v, tok_v = _signup(c, "viewer")
+    uid_t, tok_t = _signup(c, "target")
+    _set_user_privacy(uid_t, "public")
+    aid = _mk_attendance(uid_t, "KBO20260601KIALG0", "public")
+    path = f"/v1/social/attendances/{aid}"
+    assert c.get(path, headers=_bearer(tok_v)).status_code == 404
+    assert c.get(f"/v1/social/users/{uid_t}/attendances",
+                 headers=_bearer(tok_v)).json()["items"] == []
+    assert _follow(c, tok_v, uid_t).status_code == 200
+    assert c.get(path, headers=_bearer(tok_v)).status_code == 200
+    # the reverse direction (target follows viewer) does not grant access
+    _, tok_x = _signup(c, "outsider")
+    assert c.get(path, headers=_bearer(tok_x)).status_code == 404
+
+
 def test_self_can_see_private_record_always():
     _seed_minimal_world()
     c = _mk_client()
@@ -299,6 +318,7 @@ def test_seat_private_masks_other_users_not_self():
     _set_user_privacy(uid_t, "public")
     aid = _mk_attendance(uid_t, "KBO20260601KIALG0", "public",
                          seat="소중한 좌석", seat_private=True)
+    _mutual(c, tok_v, uid_v, c, tok_t, uid_t)
     # Other sees seat=null even when record is public.
     j = c.get(f"/v1/social/attendances/{aid}", headers=_bearer(tok_v)).json()
     assert j["seat"] is None and j["seat_private"] is True
@@ -306,7 +326,6 @@ def test_seat_private_masks_other_users_not_self():
     j2 = c.get(f"/v1/social/attendances/{aid}", headers=_bearer(tok_t)).json()
     assert j2["seat"] == "소중한 좌석"
     # Per-user list also enforces masking.
-    _mutual(c, tok_v, uid_v, c, tok_t, uid_t)  # not needed for public but harmless
     rows = c.get(f"/v1/social/users/{uid_t}/attendances",
                  headers=_bearer(tok_v)).json()["items"]
     assert rows and rows[0]["seat"] is None
@@ -342,10 +361,9 @@ def test_feed_scopes_and_self_included():
                   headers=_bearer(tok_a)).json()["items"]
     assert sorted(i["id"] for i in items) == sorted([aa, ab, ac])
 
-    # scope=all — same because B's profile/record are public.
-    items = c.get("/v1/social/feed", params={"scope": "all"},
-                  headers=_bearer(tok_a)).json()["items"]
-    assert sorted(i["id"] for i in items) == sorted([aa, ab, ac])
+    # scope=all — removed: only my own + connected people's records are shown.
+    r = c.get("/v1/social/feed", params={"scope": "all"}, headers=_bearer(tok_a))
+    assert r.status_code == 422
 
 
 def test_feed_cursor_pagination_no_duplicates():
@@ -372,7 +390,7 @@ def test_feed_cursor_pagination_no_duplicates():
     collected = []
     cursor = None
     while True:
-        params = {"scope": "all", "limit": 2}
+        params = {"scope": "following", "limit": 2}
         if cursor:
             params["cursor"] = cursor
         j = c.get("/v1/social/feed", params=params, headers=_bearer(tok_a)).json()
@@ -411,7 +429,7 @@ def test_cursor_cannot_escape_scope():
     # not appear.
     cursor = encode_feed_cursor("2000-01-01T00:00:00", 0)
     j = c.get("/v1/social/feed",
-              params={"scope": "all", "cursor": cursor},
+              params={"scope": "following", "cursor": cursor},
               headers=_bearer(tok_a)).json()
     assert j["items"] == []
 
@@ -425,7 +443,8 @@ def test_create_edit_privacy_delete_visibility_immediate():
     uid_b, tok_b = _signup(c, "bob")
     _set_user_privacy(uid_a, "public")
     aid = _mk_attendance(uid_a, "KBO20260601KIALG0", "public")
-    # Visible to B (public).
+    assert _follow(c, tok_b, uid_a).status_code == 200
+    # Visible to B (public + B follows A).
     assert c.get(f"/v1/social/attendances/{aid}",
                  headers=_bearer(tok_b)).status_code == 200
     # Flip to private → hidden immediately.

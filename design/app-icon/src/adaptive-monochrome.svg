@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><defs>
+  <mask id="m" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+    <rect width="1024" height="1024" fill="#fff"/>
+    <circle cx="632" cy="312" r="40" fill="#000"/>
+    <circle cx="632" cy="712" r="40" fill="#000"/>
+    <circle cx="412" cy="512" r="132" fill="#000"/>
+    <circle cx="734" cy="512" r="60" fill="#000"/>
+  </mask></defs><g transform="translate(512 512) scale(0.82) translate(-512 -512)" fill="#000">
+      <rect x="192" y="312" width="640" height="400" rx="56" mask="url(#m)"/>
+      <circle cx="412" cy="512" r="104"/>
+      <path d="M706 514l20 20 36-42" fill="none" stroke="#000" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+    </g></svg>

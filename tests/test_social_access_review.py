@@ -55,7 +55,7 @@ def test_visibility_rechecks_relationship_and_profile_across_endpoints(actors):
     detail = f"/v1/social/attendances/{record_id}"
     timeline = f"/v1/social/users/{bid}/attendances"
     assert a.get(detail).status_code == 404
-    assert record_id not in ids(a.get("/v1/social/feed?scope=all"))
+    assert record_id not in ids(a.get("/v1/social/feed?scope=following"))
     assert record_id not in ids(a.get(timeline))
     assert a.put(f"/v1/social/follows/{bid}").status_code == 200
     assert a.get(detail).status_code == 404  # unilateral follow is not friendship
@@ -66,13 +66,15 @@ def test_visibility_rechecks_relationship_and_profile_across_endpoints(actors):
     assert b.patch("/v1/me", json={"privacy": "private"}).status_code == 200
     assert a.get(detail).status_code == 404
     assert a.get(timeline).status_code == 404
-    assert record_id not in ids(a.get("/v1/social/feed?scope=all"))
+    assert record_id not in ids(a.get("/v1/social/feed?scope=following"))
 
 
 def test_social_projections_mask_private_seat_but_owner_keeps_it(actors):
     (a, b, _), (_, user_b, _) = actors
     record_id = post_record(b, "public")
-    paths = ["/v1/social/feed?scope=all",
+    assert a.put(f"/v1/social/follows/{user_b['user_id']}").status_code == 200
+    assert record_id in ids(a.get("/v1/social/feed?scope=following"))
+    paths = ["/v1/social/feed?scope=following",
              f"/v1/social/users/{user_b['user_id']}/attendances",
              f"/v1/social/attendances/{record_id}"]
     for path in paths:

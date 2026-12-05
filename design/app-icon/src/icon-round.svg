@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><defs>
+  <mask id="n" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+    <rect width="1024" height="1024" fill="#fff"/>
+    <circle cx="632" cy="312" r="40" fill="#000"/>
+    <circle cx="632" cy="712" r="40" fill="#000"/>
+  </mask></defs><clipPath id="r"><circle cx="512" cy="512" r="512"/></clipPath>
+    <g clip-path="url(#r)"><rect width="1024" height="1024" fill="#153E35"/>
+  <path d="M512 150 874 512 512 874 150 512z" fill="#194639"/>
+  <path d="M512 150 874 512 512 874 150 512z" fill="none" stroke="#21564A" stroke-width="6"/><g transform="translate(512 512) scale(0.94) translate(-512 -512)">
+    <g mask="url(#n)"><rect x="192" y="312" width="640" height="400" rx="56" fill="#F7F4EB"/></g>
+    <line x1="632" y1="380" x2="632" y2="644" stroke="#D7D1BF" stroke-width="12" stroke-linecap="round" stroke-dasharray="2 30"/>
+    <circle cx="412" cy="512" r="132" fill="#FFFEF8" stroke="#153E35" stroke-width="16"/>
+    <path d="M330 412c46 52 46 148 0 200M494 412c-46 52-46 148 0 200" fill="none" stroke="#EE8054" stroke-width="14" stroke-linecap="round"/>
+    <path d="M322 446l26-10M334 486l28-4M334 538l28 4M322 578l26 10M502 446l-26-10M490 486l-28-4M490 538l-28 4M502 578l-26 10" stroke="#EE8054" stroke-width="10" stroke-linecap="round"/>
+    <circle cx="734" cy="512" r="60" fill="#D9F278"/>
+    <path d="M706 514l20 20 36-42" fill="none" stroke="#153E35" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+  </g></g></svg>

@@ -35,7 +35,8 @@ def _world():
     d, td = _signup(c, "carol")
     for u in (a, b, d):
         _set_user_privacy(u, "public")
-    _mutual(c, ta, a, c, tb, b)  # alice <-> bobby friends; carol stranger
+    _mutual(c, ta, a, c, tb, b)  # alice <-> bobby friends
+    _follow(c, ta, d)             # alice -> carol one-way (connected, not friend)
     now = datetime.utcnow()
     recs = {
         "a1": _mk_attendance(a, G1, "private", created_at=now),
@@ -55,14 +56,16 @@ def test_requires_auth():
 def test_scopes_apply_visibility():
     c, (a, ta), _, _, r = _world()
     h = _bearer(ta)
-    # all: own (incl. private) + friend's friends-record + stranger public only
+    # default = following: own (incl. private) + friend's friends-record +
+    # followed (non-mutual) person's public record only
     assert _ids(c.get(URL, headers=h)) == sorted([r["a1"], r["a2"], r["b1"], r["c1"]])
     assert _ids(c.get(URL, params={"scope": "me"}, headers=h)) == sorted([r["a1"], r["a2"]])
     assert _ids(c.get(URL, params={"scope": "friends"}, headers=h)) == sorted(
         [r["a1"], r["a2"], r["b1"]])
-    _follow(c, ta, 3)
-    assert _ids(c.get(URL, params={"scope": "following"}, headers=h)) == sorted(
-        [r["a1"], r["a2"], r["b1"], r["c1"]])
+    # no global/public scope: strangers' public records are never listed
+    assert c.get(URL, params={"scope": "all"}, headers=h).status_code == 422
+    assert c.delete(f"/v1/social/follows/{3}", headers=h).status_code == 204
+    assert r["c1"] not in _ids(c.get(URL, headers=h))
 
 
 def test_game_filter_shows_who_watched_same_game():

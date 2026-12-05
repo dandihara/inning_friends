@@ -1,0 +1,17 @@
+{
+  "name": "가칭 이닝메이트",
+  "short_name": "이닝메이트",
+  "description": "KBO 직관 기록 · 직관 승률 · 응원팀 쇼츠",
+  "lang": "ko",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F7F4EB",
+  "theme_color": "#153E35",
+  "icons": [
+    { "src": "/assets/icons/pwa-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/assets/icons/pwa-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/assets/icons/pwa-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
