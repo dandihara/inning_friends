@@ -1,0 +1,33 @@
+plugins { id "com.android.application" }
+
+def serverUrl = (project.findProperty("inningServerUrl") ?: "http://10.0.2.2:8766").toString()
+
+android {
+    namespace "com.inningmate.app"
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "com.inningmate.app.test"
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName "0.1.0-test1"
+        buildConfigField "String", "DEFAULT_SERVER_URL", "\"${serverUrl}\""
+    }
+
+    buildFeatures { buildConfig true }
+
+    // 아이콘은 디자이너 산출물을 그대로 쓴다 (복사본을 두지 않음).
+    sourceSets {
+        main { res.srcDirs += ["../../design/app-icon/android/res"] }
+    }
+
+    buildTypes {
+        release { minifyEnabled false }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

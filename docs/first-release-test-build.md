@@ -40,13 +40,23 @@
 - **결승타**: 지금까지 수집한 어떤 자료에도 경기별 결승타 필드가 없다. `game_winning_hits` 테이블과 랭킹 로직만 준비됐고, 데모 샘플 경기에만 가명(`샘플타자A/B/C`) 행이 있다. 실제 값은 박스스코어 기반 수집·검수 후 적재 필요(Codex 담당, KBO 약관/robots 검토 선행).
 - **순위**: 이 Mac에는 KBO 공식 스냅샷/DB가 없어 샘플 순위가 표시된다. 기존 연간 스냅샷을 `app/importers/kbo_games.py`로 적재하면 자동으로 공식 순위로 바뀐다.
 
+## Android 테스트 APK
+
+- 소스: `android/` (의존성 없는 WebView 셸, `com.inningmate.app.test`, minSdk 26 / targetSdk 35). 아이콘은 `design/app-icon/android/res`를 그대로 참조.
+- 툴체인(관리자 권한 없이 홈 폴더에 설치): JDK 17 `~/.local/toolchains/jdk`, Gradle 8.10.2 `~/.local/toolchains/gradle-8.10.2`, Android SDK `~/Library/Android/sdk` (platform 35, build-tools 35/34, platform-tools).
+- 빌드: `scripts/build-test-apk.sh [서버주소]` → `dist-apk/inningmate-test1-<시각>.apk` (디버그 서명, git 제외). 주소를 생략하면 이 맥의 Wi-Fi IP:8766.
+- 서버: `scripts/run-lan-test-server.sh` — 같은 Wi-Fi 기기용으로 `0.0.0.0:8766`, `APP_ORIGIN=http://<맥 IP>:8766`, DEMO_MODE. 서버가 Origin을 엄격히 비교하므로 APP_ORIGIN이 앱 접속 주소와 같아야 쓰기가 된다. 믿을 수 있는 사설 Wi-Fi에서만 켤 것.
+- 앱 동작: 서버 주소의 페이지만 앱 안에서 열고, 다른 링크("YouTube에서 열기" 등)는 기기 브라우저/YouTube 앱으로 넘긴다. 쇼츠 임베드는 앱 안에서 재생. 접속 실패 시 또는 첫 화면에서 뒤로가기 → "서버 주소 변경"으로 주소를 바꿔 저장.
+- 한계: 테스트본은 HTTP 평문 허용, 로그인은 데모 모드만(Google 로그인은 WebView에서 막힘). 맥 IP가 바뀌면 앱에서 주소를 바꾸거나 다시 빌드.
+
 ## 검증
 
 - `.venv/bin/python -m pytest tests -o addopts=""` → 244 passed (공개범위·주역 변경 후), 이전 241 passed, 30 skipped (skip은 로컬 KBO 캡처 부재, 설계대로). 신규: `tests/test_record_search.py` 11, `tests/test_first_release.py` 11.
 - 브라우저(격리 DB `tmp/qa-first-release.sqlite3`, DEMO_MODE, 포트 8766): 홈 실데이터 KIA 쇼츠 8장 → 스크롤 시 15장, 전체 모드에서 롯데/삼성/SSG/LG 혼합 최신순, 순위표, 마이 상대·구장 집계와 결승타 랭킹, 친구 검색→팔로우→승률(0승1패) 즉시 반영, 기록 저장 201.
+- APK: `aapt2 dump badging`로 패키지·라벨·적응형 아이콘·런처 액티비티 확인, `apksigner verify` 통과(디버그 인증서). LAN 주소(`http://172.30.1.22:8767`)로 띄운 서버에 브라우저로 접속해 데모 로그인·쇼츠·기록 저장 201 확인. 실기기/에뮬레이터 설치는 아직 미확인.
 
 ## 남은 일
 
 - 실제 결승타 데이터, 공식 순위 데이터 적재.
 - 기록 검색 API의 화면(현재 API만).
-- Android APK: 로컬 툴체인(JDK, Android SDK) 설치 필요. APK는 `.gitignore` 처리되어 로컬에서만 관리.
+- 운영용 APK: HTTPS 서버, 릴리스 서명 키, Google 로그인(WebView 대신 Custom Tabs/네이티브) 필요.
